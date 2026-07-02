@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import type { AppContext, Bindings, Variables } from "../types";
-import { currentMonth } from "../types";
 import {
   savingsRate,
   dtiRatio,
@@ -29,7 +28,42 @@ async function dtiTier(dti: number): Promise<[string, string]> {
 
 app.get("/dashboard", async (c: AppContext) => {
   const uid = c.get("userId");
-  const month = c.req.query("month") || currentMonth();
+  const qMonth = c.req.query("month");
+  const period = c.req.query("period") || "this_month";
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  let month: string;
+  let periodLabel: string;
+  if (qMonth) {
+    month = qMonth;
+    periodLabel = qMonth;
+  } else {
+    switch (period) {
+      case "last_month": {
+        const lm = m === 1 ? 12 : m - 1;
+        const ly = m === 1 ? y - 1 : y;
+        month = `${ly}-${String(lm).padStart(2, "0")}`;
+        periodLabel = "Last Month";
+        break;
+      }
+      case "this_year":
+        month = `${y}`;
+        periodLabel = `${y}`;
+        break;
+      case "last_year":
+        month = `${y - 1}`;
+        periodLabel = `${y - 1}`;
+        break;
+      case "all_time":
+        month = "";
+        periodLabel = "All Time";
+        break;
+      default:
+        month = `${y}-${String(m).padStart(2, "0")}`;
+        periodLabel = "This Month";
+    }
+  }
 
   // Lazy recurring sweep: materialize due templates before computing the month.
   try {
@@ -102,6 +136,7 @@ app.get("/dashboard", async (c: AppContext) => {
 
   return c.json({
     period: month,
+    periodLabel,
     income,
     expense,
     sisa,

@@ -42,6 +42,22 @@ function ordinal(n) {
   if (n % 100 >= 11 && n % 100 <= 13) return n + "th";
   return n + (["th", "st", "nd", "rd"][n % 10] || "th");
 }
+function humanizeDate(dateStr) {
+  if (!dateStr) return "—";
+  var d = new Date(dateStr + "T00:00:00");
+  if (isNaN(d)) return dateStr;
+  var now = new Date();
+  var days = Math.round((d - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  var dayOrd = ordinal(d.getDate());
+  var label = dayOrd + " " + months[d.getMonth()];
+  if (days < 0) return days === -1 ? "yesterday (" + label + ")" : Math.abs(days) + " days ago (" + label + ")";
+  if (days === 0) return "today (" + label + ")";
+  if (days === 1) return "tomorrow (" + label + ")";
+  if (days <= 7) return "in " + days + " days (" + label + ")";
+  if (days <= 14) return "next week (" + label + ")";
+  return "in " + Math.round(days / 7) + " weeks (" + label + ")";
+}
 
 function healthBadge(rate) {
   if (rate >= 0.3) return ["Outstanding", "bg-c-success text-white", "award"];
@@ -316,8 +332,13 @@ function renderDashboard() {
 
   var empty = '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No data yet</span></div>';
 
+  var recurringRows = (M.recurring.filter(function (r) { return r.active; }).map(function (r) {
+    var freqLabel = { monthly: "Monthly", yearly: "Yearly", weekly: "Weekly", daily: "Daily" }[r.frequency] || r.frequency;
+    return '<div class="card-row"><i data-lucide="repeat" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + esc(r.description || "(no description)") + ' <span style="color:var(--c-sub);font-weight:400;">' + freqLabel.toLowerCase() + ' · ' + humanizeDate(r.next_run) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(r.amount) + "</span></div>";
+  }).join("")) || "";
+
   var cicilanRows = (M.cicilan.filter(function (c) { return c.status === "active"; }).map(function (c) {
-    return '<div class="card-row"><i data-lucide="landmark" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due ' + (c.due || "").slice(0,10) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(c.monthly) + "/mo</span></div>";
+    return '<div class="card-row"><i data-lucide="landmark" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due ' + humanizeDate(c.due) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(c.monthly) + "/mo</span></div>";
   }).join("")) || empty;
 
   var ccUpcoming = (M.creditCards.map(function (c) {
@@ -353,7 +374,7 @@ function renderDashboard() {
     '<div class="section-title">Goals</div>' +
     '<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">' + goalCards + "</div>" +
     '<div class="section-title">Budgets</div>' + (budgetRows || empty) +
-    '<div class="section-title mt-6">Upcoming Payments</div>' + cicilanRows + ccUpcoming
+    '<div class="section-title mt-6">Recurring & Debt</div>' + recurringRows + cicilanRows + ccUpcoming
   );
 }
 
@@ -361,38 +382,17 @@ function ledgerRowHTML(t) {
   var isIncome = t.type === "income";
   var amt = (isIncome ? "+" : "−") + " Rp" + fmt(t.amount);
   var amtColor = isIncome ? "text-c-success" : "text-c-danger";
-  // Desktop: flat single-line row
-  var desktop =
-    '<div class="card-row ledger-row hidden md:flex">' +
-      '<span class="mono text-[11px] flex-shrink-0" style="color:var(--c-sub);width:68px;">' + (t.date || "") + "</span>" +
-      '<span class="text-[11px] font-medium flex-shrink-0" style="width:60px;">' + esc(t.cat || "?") + "</span>" +
-      '<span class="text-[11px] flex-1 truncate" style="color:var(--c-sub);min-width:0;">' + esc(t.desc || "") + "</span>" +
-      '<span class="text-[10px] flex-shrink-0 hidden sm:inline" style="color:var(--c-sub);width:48px;">' + esc(t.method || "") + "</span>" +
-      '<span class="mono text-[11px] text-right flex-shrink-0 font-medium ' + amtColor + '" style="width:105px;">' + amt + "</span>" +
-      '<span class="hidden md:flex gap-1 flex-shrink-0">' +
-        '<button class="p-2" style="color:var(--c-sub);" onclick="editTransaction(' + t.id + ')" aria-label="Edit transaction"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>' +
-        '<button class="p-2" style="color:var(--c-sub);" onclick="deleteTransaction(' + t.id + ')" aria-label="Delete transaction"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>' +
-      "</span>" +
-    "</div>";
-  // Mobile: 2-line stacked row
-  var mobile =
-    '<div class="card-row ledger-row flex md:hidden flex-col items-stretch gap-1">' +
-      '<div class="flex items-start justify-between gap-2 min-w-0">' +
-        '<span class="text-sm font-medium min-w-0 truncate" style="color:var(--c-ink);">' + esc(t.desc || (t.cat || "")) + "</span>" +
-        '<span class="mono text-sm font-semibold flex-shrink-0 ' + amtColor + '">' + amt + "</span>" +
-      "</div>" +
-      '<div class="flex items-center gap-1.5 text-[11px] min-w-0" style="color:var(--c-sub);">' +
-        "<span>" + esc(t.cat || "?") + "</span>" +
-        (t.method ? '<span>·</span><span>' + esc(t.method) + "</span>" : "") +
-        "<span>·</span><span class='mono'>" + (t.date || "") + "</span>" +
-        '<button class="ml-auto p-1 flex-shrink-0" style="color:var(--c-sub);" onclick="toggleLedgerDropdown(this)" aria-label="Transaction actions"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button>' +
-      "</div>" +
-      '<div class="ledger-dropdown" style="display:none;position:absolute;right:4px;top:38px;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--radius);box-shadow:0 4px 12px rgba(53,88,114,0.10);z-index:30;padding:4px;min-width:120px;">' +
-        '<button class="flex items-center gap-2 w-full px-3 py-2 rounded text-xs hover:bg-[rgba(53,88,114,0.05)]" style="color:var(--c-ink);" onclick="editTransaction(' + t.id + ')"><i data-lucide="pencil" class="w-3.5 h-3.5"></i> Edit</button>' +
-        '<button class="flex items-center gap-2 w-full px-3 py-2 rounded text-xs hover:bg-[rgba(196,75,75,0.05)]" style="color:var(--c-danger);" onclick="deleteTransaction(' + t.id + ')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete</button>' +
-      "</div>" +
-    "</div>";
-  return desktop + mobile;
+  return '<div class="card-row ledger-row" style="position:relative;">' +
+    '<span class="mono text-[11px] flex-shrink-0" style="color:var(--c-sub);width:56px;">' + (t.date || "").slice(5) + "</span>" +
+    '<span class="text-[11px] font-medium flex-shrink-0 hidden sm:inline" style="width:54px;">' + esc(t.cat || "?") + "</span>" +
+    '<span class="text-[11px] flex-1 truncate min-w-0" style="color:var(--c-sub);">' + esc(t.desc || "") + "</span>" +
+    '<span class="text-[10px] flex-shrink-0 hidden lg:inline" style="color:var(--c-sub);width:44px;">' + esc(t.method || "") + "</span>" +
+    '<span class="mono text-[11px] text-right flex-shrink-0 font-medium ' + amtColor + '" style="width:92px;">' + amt + "</span>" +
+    '<span class="flex gap-0.5 flex-shrink-0">' +
+      '<button class="p-1.5 rounded transition-colors hover:bg-[rgba(53,88,114,0.05)]" style="color:var(--c-sub);" onclick="editTransaction(' + t.id + ')" aria-label="Edit transaction"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>' +
+      '<button class="p-1.5 rounded transition-colors hover:bg-[rgba(196,75,75,0.05)]" style="color:var(--c-sub);" onclick="deleteTransaction(' + t.id + ')" aria-label="Delete transaction"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>' +
+    "</span>" +
+  "</div>";
 }
 
 function renderLedger() {
@@ -443,20 +443,39 @@ function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function
 /* ── STATISTICS ── */
 function renderStats() {
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Statistics</h1>' +
-    '<p class="page-subtitle">Visualize income, expenses, and spending patterns</p>' +
-    '<div class="grid grid-cols-1 md:grid-cols-2 gap-5">' +
-      '<div class="card p-5"><div class="section-title">Income vs Expense</div><div style="height:260px"><canvas id="chartIncomeExpense"></canvas></div></div>' +
-      '<div class="card p-5"><div class="section-title">Spending by Category</div><div style="height:260px"><canvas id="chartPie"></canvas></div></div>' +
-    "</div>";
+    '<p class="page-subtitle">Income, expenses, and spending patterns over time</p>' +
+    '<div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">' +
+      '<div class="card p-5"><div class="section-title">Income vs Expense (6 months)</div><div style="height:280px"><canvas id="chartIncomeExpense"></canvas></div></div>' +
+      '<div class="card p-5"><div class="section-title">Spending by Category</div><div style="height:280px"><canvas id="chartPie"></canvas></div></div>' +
+    "</div>" +
+    '<div class="card p-5"><div class="section-title">Monthly Net Flow</div><div style="height:220px"><canvas id="chartNetFlow"></canvas></div></div>';
 }
 function initStatsCharts() {
+  var monthNames = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  var now = new Date();
+  var months = [];
+  for (var i = 5; i >= 0; i--) {
+    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ key: d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"), label: monthNames[d.getMonth()] });
+  }
+
+  var incData = months.map(function (m) {
+    return M.txns.filter(function (t) { return t.type === "income" && (t.date || "").startsWith(m.key); })
+      .reduce(function (s, t) { return s + t.amount; }, 0);
+  });
+  var expData = months.map(function (m) {
+    return M.txns.filter(function (t) { t.type === "expense" && (t.date || "").startsWith(m.key); })
+      .reduce(function (s, t) { return s + t.amount; }, 0);
+  });
+  var netData = incData.map(function (v, i) { return v - expData[i]; });
+
   var ctx1 = document.getElementById("chartIncomeExpense");
   if (ctx1 && window.Chart) {
     charts.bar = new Chart(ctx1.getContext("2d"), {
       type: "bar",
-      data: { labels: ["This Month"], datasets: [
-        { label: "Income", data: [M.income], backgroundColor: "#4A8C6F", borderRadius: 4 },
-        { label: "Expense", data: [M.expense], backgroundColor: "#C44B4B", borderRadius: 4 },
+      data: { labels: months.map(function (m) { return m.label; }), datasets: [
+        { label: "Income", data: incData, backgroundColor: "#4A8C6F", borderRadius: 4 },
+        { label: "Expense", data: expData, backgroundColor: "#C44B4B", borderRadius: 4 },
       ] },
       options: {
         responsive: true, maintainAspectRatio: false,
@@ -468,11 +487,17 @@ function initStatsCharts() {
       },
     });
   }
-  // spend by category (this-month expenses)
+
   var byCat = {};
-  M.txns.filter(function (t) { return t.type === "expense"; }).forEach(function (t) {
+  var curMonth = months[months.length - 1].key;
+  M.txns.filter(function (t) { return t.type === "expense" && (t.date || "").startsWith(curMonth); }).forEach(function (t) {
     byCat[t.cat || "Other"] = (byCat[t.cat || "Other"] || 0) + t.amount;
   });
+  if (Object.keys(byCat).length === 0) {
+    M.txns.filter(function (t) { return t.type === "expense"; }).forEach(function (t) {
+      byCat[t.cat || "Other"] = (byCat[t.cat || "Other"] || 0) + t.amount;
+    });
+  }
   var entries = Object.keys(byCat).map(function (k) { return { cat: k, amt: byCat[k] }; }).sort(function (a, b) { return b.amt - a.amt; });
   var ctx2 = document.getElementById("chartPie");
   if (ctx2 && window.Chart) {
@@ -482,12 +507,30 @@ function initStatsCharts() {
       options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { color: "#6B7D8E", font: { size: 10 }, padding: 12 } } } },
     });
   }
+
+  var ctx3 = document.getElementById("chartNetFlow");
+  if (ctx3 && window.Chart) {
+    charts.netflow = new Chart(ctx3.getContext("2d"), {
+      type: "line",
+      data: { labels: months.map(function (m) { return m.label; }), datasets: [
+        { label: "Net Flow", data: netData, borderColor: "#7AAACE", backgroundColor: "rgba(122,170,206,0.08)", fill: true, tension: 0.3, pointRadius: 4, pointBackgroundColor: "#355872" }
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: "#6B7D8E", font: { size: 11 } } } },
+        scales: {
+          x: { ticks: { color: "#6B7D8E", font: { size: 10 } }, grid: { display: false } },
+          y: { ticks: { color: "#6B7D8E", font: { size: 10 }, callback: function (v) { return (v / 1e6).toFixed(1) + "M"; } }, grid: { color: "rgba(53,88,114,0.06)" } },
+        },
+      },
+    });
+  }
 }
 
 /* ── CATEGORIES ── */
 function renderCategories() {
   function row(name, id) {
-    return '<div class="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-[#F7F8F0] text-sm"><span>' + esc(name) + '</span><button class="p-2" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')" aria-label="Delete category"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>';
+    return '<div class="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-c-bg text-sm"><span>' + esc(name) + '</span><button class="p-2" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')" aria-label="Delete category"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>';
   }
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Categories</h1>' +
     '<p class="page-subtitle">Manage your income and expense categories</p>' +

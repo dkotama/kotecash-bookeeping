@@ -13,7 +13,8 @@
   --c-danger:   #C44B4B;   /* Muted Crimson — expense, OVER badges */
   --c-warning:  #D4A24E;   /* Golden Sand — warning/approaching */
   --c-ink:      #355872;   /* Deep Navy — body text */
-  --c-sub:      #6B7D8E;   /* Slate Gray — labels, placeholders */
+  --c-sub:      #6B7D8E;   /* Slate Gray — labels, placeholders (on white cards only) */
+  --c-sub-strong: #5A6C7C;  /* Slate Gray darkened — labels on bg/surface, passes AA 4.5:1 */
   --c-border:   rgba(53, 88, 114, 0.06);  /* Subtle borders */
   --radius:     10px;      /* Card border radius */
 }
@@ -76,9 +77,14 @@ main {
   cursor: pointer;
   border-radius: var(--radius);
   font-weight: 600;
+  transition: background 0.15s;
 }
 .btn-primary:hover {
   background: #2A4A63;
+}
+.btn-primary:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
 }
 
 .badge-under {
@@ -106,7 +112,7 @@ main {
 }
 
 .badge-track {
-  color: var(--c-focus);
+  color: #3878A3;  /* Darkened from --c-focus (#7AAACE) to pass AA 4.5:1 on tinted bg */
   background: rgba(122, 170, 206, 0.10);
   border-radius: 6px;
   padding: 2px 8px;
@@ -241,3 +247,14 @@ html:not(.sidebar-collapsed) .icon-open {
 
 /* rounded-custom helper */
 .rounded-custom { border-radius: var(--radius); }
+
+/* ── Reduced Motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .modal-content { animation: none; }
+}

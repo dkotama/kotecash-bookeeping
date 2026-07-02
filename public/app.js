@@ -44,10 +44,10 @@ function ordinal(n) {
 }
 
 function healthBadge(rate) {
-  if (rate >= 0.3) return ["Outstanding", "bg-[#4A8C6F] text-white", "award"];
-  if (rate >= 0.2) return ["Excellent", "bg-[#7AAACE] text-white", "star"];
-  if (rate >= 0.1) return ["Good", "bg-[#D4A24E] text-white", "thumbs-up"];
-  return ["Needs Improvement", "bg-[#C44B4B] text-white", "alert-triangle"];
+  if (rate >= 0.3) return ["Outstanding", "bg-c-success text-white", "award"];
+  if (rate >= 0.2) return ["Excellent", "bg-c-focus text-white", "star"];
+  if (rate >= 0.1) return ["Good", "bg-c-warning text-white", "thumbs-up"];
+  return ["Needs Improvement", "bg-c-danger text-white", "alert-triangle"];
 }
 function budgetBadge(actual, budget) {
   var ratio = budget > 0 ? actual / budget : 0;
@@ -252,7 +252,7 @@ function openModal(title, bodyHTML) {
     '<div class="modal-content">' +
       '<div class="flex items-center justify-between mb-4">' +
         '<h2 class="text-lg font-bold" style="color: var(--c-primary);">' + title + "</h2>" +
-        '<button onclick="closeModal()" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:22px;line-height:1;">&times;</button>' +
+        '<button onclick="closeModal()" aria-label="Close" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:22px;line-height:1;">&times;</button>' +
       "</div>" + bodyHTML +
     "</div>";
   mask.addEventListener("click", function (e) { if (e.target === mask) closeModal(); });
@@ -273,7 +273,7 @@ async function toast(msg, isErr) {
   var d = document.createElement("div");
   d.textContent = msg;
   d.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:" +
-    (isErr ? "#C44B4B" : "#355872") + ";color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;z-index:200;box-shadow:0 4px 12px rgba(0,0,0,.15);";
+    (isErr ? "#C44B4B" : "#355872") + ";color:#fff;padding:10px 18px;border-radius:8px;font-size:13px;z-index:200;box-shadow:0 2px 8px rgba(53,88,114,0.10);";
   document.body.appendChild(d);
   setTimeout(function () { d.remove(); }, 2600);
 }
@@ -285,8 +285,8 @@ async function toast(msg, isErr) {
 function renderDashboard() {
   var health = healthBadge(M.savingsRate);
   var dtiTier = M.dti < 0.3
-    ? ["Healthy", "text-[#4A8C6F]"]
-    : M.dti < 0.5 ? ["High", "text-[#D4A24E]"] : ["Critical", "text-[#C44B4B]"];
+    ? ["Healthy", "text-c-success"]
+    : M.dti < 0.5 ? ["High", "text-c-warning"] : ["Critical", "text-c-danger"];
 
   var totalLiquid = M.wallets.reduce(function (s, w) { return s + walletBalance(w.name); }, 0);
   var totalCC = M.creditCards.reduce(function (s, c) { return s + c.balance; }, 0);
@@ -321,30 +321,30 @@ function renderDashboard() {
   }).join("")) || empty;
 
   var ccUpcoming = (M.creditCards.map(function (c) {
-    return '<div class="card-row"><i data-lucide="credit-card" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due day ' + c.dueDay + '</span></span><span class="mono text-xs flex-shrink-0 ' + (c.balance > 0 ? "text-[#C44B4B]" : "") + '">Rp' + fmt(c.balance) + "</span></div>";
+    return '<div class="card-row"><i data-lucide="credit-card" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due day ' + c.dueDay + '</span></span><span class="mono text-xs flex-shrink-0 ' + (c.balance > 0 ? "text-c-danger" : "") + '">Rp' + fmt(c.balance) + "</span></div>";
   }).join("")) || empty;
 
   var goalCards = (M.goals.length ? M.goals.map(function (g) {
     var prog = goalProgress(g.name);
     var pctD = g.target > 0 ? Math.min((prog / g.target * 100), 100) : 0;
-    return '<div class="card p-3"><div class="flex items-center justify-between mb-1.5"><div class="flex items-center gap-1.5"><i data-lucide="' + (g.icon || "target") + '" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-xs font-medium">' + g.name + '</span></div><span class="mono text-xs font-bold ' + (pctD >= 100 ? "text-[#4A8C6F]" : "text-[#355872]") + '">' + pctD.toFixed(0) + "%</span></div>" +
+    return '<div class="card p-3"><div class="flex items-center justify-between mb-1.5"><div class="flex items-center gap-1.5"><i data-lucide="' + (g.icon || "target") + '" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-xs font-medium">' + g.name + '</span></div><span class="mono text-xs font-bold ' + (pctD >= 100 ? "text-c-success" : "text-c-primary") + '">' + pctD.toFixed(0) + "%</span></div>" +
       '<div style="height:4px;border-radius:2px;margin-bottom:1px;background:var(--c-bg);"><div style="height:4px;border-radius:2px;width:' + pctD + "%;background:" + (pctD >= 100 ? "var(--c-success)" : "var(--c-focus)") + ';"></div></div>' +
       '<div class="text-[9px]" style="color:var(--c-sub);">Rp' + fmt(prog) + " / Rp" + fmt(g.target) + "</div></div>";
   }).join("") : '<div class="text-xs" style="color:var(--c-sub);">No goals yet</div>');
 
   return (
     '<h1 class="text-2xl font-bold" style="color:var(--c-primary);">Home</h1>' +
-    '<div class="flex items-center justify-between mb-2"><p class="page-subtitle" style="margin-bottom:0;">Your financial snapshot</p><div class="flex gap-2 flex-shrink-0"><select id="dashMonth" class="select select-sm bg-white text-xs" style="border-color:var(--c-focus);"><option>This Month</option><option>Last Month</option><option>Next Month</option><option>All Time</option></select><select id="dashYear" class="select select-sm bg-white text-xs" style="border-color:var(--c-focus);"><option>2026</option><option>2025</option><option>2027</option></select></div></div>' +
+    '<div class="mb-2"><p class="page-subtitle" style="margin-bottom:0;">Your financial snapshot</p></div>' +
     '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">' +
       '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Income</div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-success);">Rp' + fmt(M.income) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">this month</div></div>' +
       '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Expense</div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-danger);">Rp' + fmt(M.expense) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + ' of income</div></div>' +
-      '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Sisa</div><div class="text-base sm:text-lg font-bold mono break-words ' + (M.net >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (M.net < 0 ? "−" : "") + "Rp" + fmt(Math.abs(M.net)) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">income − expense</div></div>' +
+      '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Sisa</div><div class="text-base sm:text-lg font-bold mono break-words ' + (M.net >= 0 ? "text-c-success" : "text-c-danger") + '">' + (M.net < 0 ? "−" : "") + "Rp" + fmt(Math.abs(M.net)) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">income − expense</div></div>' +
     "</div>" +
     '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">' +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="wallet" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Liquid</span></div><div class="text-lg font-bold mono ' + (totalLiquid >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">Rp' + fmt(totalLiquid) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.wallets.length + ' wallets</div><div class="flex gap-2 mt-2 pt-2 text-[9px]" style="border-top:1px solid var(--c-border);"><div><span style="color:var(--c-sub);">Free </span><span class="mono font-medium ' + (totalFree >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">Rp' + fmt(totalFree) + '</span></div><div><span style="color:var(--c-sub);">Earmarked </span><span class="mono font-medium" style="color:var(--c-focus);">Rp' + fmt(totalEarmarked) + "</span></div></div></div>" +
+      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="wallet" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Liquid</span></div><div class="text-lg font-bold mono ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalLiquid) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.wallets.length + ' wallets</div><div class="flex gap-2 mt-2 pt-2 text-[9px]" style="border-top:1px solid var(--c-border);"><div><span style="color:var(--c-sub);">Free </span><span class="mono font-medium ' + (totalFree >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalFree) + '</span></div><div><span style="color:var(--c-sub);">Earmarked </span><span class="mono font-medium" style="color:var(--c-focus);">Rp' + fmt(totalEarmarked) + "</span></div></div></div>" +
       '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="credit-card" class="w-3.5 h-3.5" style="color:var(--c-danger);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">CC Debt</span></div><div class="text-lg font-bold mono" style="color:var(--c-danger);">Rp' + fmt(totalCC) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.creditCards.length + " cards</div></div>" +
       '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="briefcase" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Assets</span></div><div class="text-lg font-bold mono" style="color:var(--c-ink);">Rp' + fmt(totalAssets) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">deposits + portfolios</div></div>' +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="line-chart" class="w-3.5 h-3.5" style="color:var(--c-primary);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Net Worth</span></div><div class="text-lg font-bold mono ' + (netWorth >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (netWorth < 0 ? "−" : "") + "Rp" + fmt(Math.abs(netWorth)) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + (netWorth >= 0 ? "positive" : "negative") + "</div></div>" +
+      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="line-chart" class="w-3.5 h-3.5" style="color:var(--c-primary);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Net Worth</span></div><div class="text-lg font-bold mono ' + (netWorth >= 0 ? "text-c-success" : "text-c-danger") + '">' + (netWorth < 0 ? "−" : "") + "Rp" + fmt(Math.abs(netWorth)) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + (netWorth >= 0 ? "positive" : "negative") + "</div></div>" +
     "</div>" +
     '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">' +
       '<div class="card p-4 min-w-0"><div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Monthly Flow</span><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ' + health[1] + '"><i data-lucide="' + health[2] + '" class="w-3 h-3"></i> ' + health[0] + '</span></div><div class="text-xl font-bold mono" style="color:var(--c-ink);">' + pct(M.savingsRate) + '</div><div class="text-[11px] mt-1" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + " spent · Rp" + fmt(M.net) + " sisa · Rp" + fmt(totalEarmarked) + " earmarked</div></div>" +
@@ -360,7 +360,7 @@ function renderDashboard() {
 function ledgerRowHTML(t) {
   var isIncome = t.type === "income";
   var amt = (isIncome ? "+" : "−") + " Rp" + fmt(t.amount);
-  var amtColor = isIncome ? "text-[#4A8C6F]" : "text-[#C44B4B]";
+  var amtColor = isIncome ? "text-c-success" : "text-c-danger";
   // Desktop: flat single-line row
   var desktop =
     '<div class="card-row ledger-row hidden md:flex">' +
@@ -370,8 +370,8 @@ function ledgerRowHTML(t) {
       '<span class="text-[10px] flex-shrink-0 hidden sm:inline" style="color:var(--c-sub);width:48px;">' + esc(t.method || "") + "</span>" +
       '<span class="mono text-[11px] text-right flex-shrink-0 font-medium ' + amtColor + '" style="width:105px;">' + amt + "</span>" +
       '<span class="hidden md:flex gap-1 flex-shrink-0">' +
-        '<button class="p-1" style="color:var(--c-sub);" onclick="editTransaction(' + t.id + ')"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>' +
-        '<button class="p-1" style="color:var(--c-sub);" onclick="deleteTransaction(' + t.id + ')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>' +
+        '<button class="p-2" style="color:var(--c-sub);" onclick="editTransaction(' + t.id + ')" aria-label="Edit transaction"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>' +
+        '<button class="p-2" style="color:var(--c-sub);" onclick="deleteTransaction(' + t.id + ')" aria-label="Delete transaction"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>' +
       "</span>" +
     "</div>";
   // Mobile: 2-line stacked row
@@ -385,7 +385,7 @@ function ledgerRowHTML(t) {
         "<span>" + esc(t.cat || "?") + "</span>" +
         (t.method ? '<span>·</span><span>' + esc(t.method) + "</span>" : "") +
         "<span>·</span><span class='mono'>" + (t.date || "") + "</span>" +
-        '<button class="ml-auto p-1 flex-shrink-0" style="color:var(--c-sub);" onclick="toggleLedgerDropdown(this)"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button>' +
+        '<button class="ml-auto p-1 flex-shrink-0" style="color:var(--c-sub);" onclick="toggleLedgerDropdown(this)" aria-label="Transaction actions"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button>' +
       "</div>" +
       '<div class="ledger-dropdown" style="display:none;position:absolute;right:4px;top:38px;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--radius);box-shadow:0 4px 12px rgba(53,88,114,0.10);z-index:30;padding:4px;min-width:120px;">' +
         '<button class="flex items-center gap-2 w-full px-3 py-2 rounded text-xs hover:bg-[rgba(53,88,114,0.05)]" style="color:var(--c-ink);" onclick="editTransaction(' + t.id + ')"><i data-lucide="pencil" class="w-3.5 h-3.5"></i> Edit</button>' +
@@ -487,7 +487,7 @@ function initStatsCharts() {
 /* ── CATEGORIES ── */
 function renderCategories() {
   function row(name, id) {
-    return '<div class="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-[#F7F8F0] text-sm"><span>' + esc(name) + '</span><button class="p-1" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>';
+    return '<div class="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-[#F7F8F0] text-sm"><span>' + esc(name) + '</span><button class="p-2" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')" aria-label="Delete category"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>';
   }
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Categories</h1>' +
     '<p class="page-subtitle">Manage your income and expense categories</p>' +
@@ -514,9 +514,9 @@ function renderBudgets() {
       '<div style="height:6px;border-radius:3px;margin-bottom:8px;background:var(--c-bg);"><div style="height:6px;border-radius:3px;width:' + pctUsed + "%;background:" + barColor + ';"></div></div>' +
       '<div class="flex items-center justify-between gap-2 text-[11px] flex-wrap">' +
         '<span class="mono" style="color:var(--c-sub);">Rp' + fmt(b.actual) + " / Rp" + fmt(b.budget) + "</span>" +
-        '<span class="mono font-medium ' + (rem < 0 ? "text-[#C44B4B]" : "text-[#4A8C6F]") + '">' + (rem < 0 ? "−Rp" + fmt(Math.abs(rem)) + " over" : "Rp" + fmt(rem) + " left") + "</span>" +
+        '<span class="mono font-medium ' + (rem < 0 ? "text-c-danger" : "text-c-success") + '">' + (rem < 0 ? "−Rp" + fmt(Math.abs(rem)) + " over" : "Rp" + fmt(rem) + " left") + "</span>" +
       "</div>" +
-      '<div class="flex justify-end mt-2"><button class="p-1" style="color:var(--c-sub);background:none;border:none;cursor:pointer;" onclick="deleteBudget(' + b.id + ')"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>' +
+      '<div class="flex justify-end mt-2"><button class="p-2" style="color:var(--c-sub);background:none;border:none;cursor:pointer;" onclick="deleteBudget(' + b.id + ')" aria-label="Delete budget"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>' +
     "</div>";
   }).join("");
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Budgets</h1><p class="page-subtitle">Set and track monthly spending limits per category</p>' +
@@ -615,8 +615,8 @@ function renderRecurring() {
       '<div class="text-right flex-shrink-0"><div class="mono text-sm font-semibold">Rp' + fmt(r.amount) + '</div>' +
         '<div class="text-[10px]" style="color:var(--c-sub);">next ' + esc(r.next_run || "—") + '</div></div>' +
       '<div class="flex gap-1 flex-shrink-0">' +
-        '<button onclick="toggleRecurring(' + r.id + "," + (r.active ? 0 : 1) + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);" title="' + (r.active ? "Pause" : "Resume") + '"><i data-lucide="' + (r.active ? "pause" : "play") + '" class="w-4 h-4"></i></button>' +
-        '<button onclick="deleteRecurring(' + r.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-danger);" title="Delete"><i data-lucide="trash-2" class="w-4 h-4"></i></button>' +
+        '<button onclick="toggleRecurring(' + r.id + "," + (r.active ? 0 : 1) + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);" title="' + (r.active ? "Pause" : "Resume") + '" aria-label="' + (r.active ? "Pause" : "Resume") + ' recurring"><i data-lucide="' + (r.active ? "pause" : "play") + '" class="w-4 h-4"></i></button>' +
+        '<button onclick="deleteRecurring(' + r.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-danger);" title="Delete" aria-label="Delete recurring"><i data-lucide="trash-2" class="w-4 h-4"></i></button>' +
       '</div>' +
     '</div>';
   }).join("");
@@ -673,8 +673,8 @@ function renderNetWorth() {
   var prev = M.networth[M.networth.length - 2] || last;
   var nw = last.assets - last.liabilities;
   var delta = nw - (prev.assets - prev.liabilities);
-  var netColor = nw >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]";
-  var deltaColor = delta >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]";
+  var netColor = nw >= 0 ? "text-c-success" : "text-c-danger";
+  var deltaColor = delta >= 0 ? "text-c-success" : "text-c-danger";
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Net Worth</h1><p class="page-subtitle">Track your assets, liabilities, and wealth over time</p>' +
     '<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">' +
       '<div class="card p-5"><div class="text-xs uppercase mb-1" style="color: var(--c-sub);">Assets</div><div class="text-xl font-bold mono" style="color: var(--c-success);">Rp' + fmt(last.assets) + "</div></div>" +
@@ -719,11 +719,11 @@ function updateScenario() {
   var newSR = newInc > 0 ? newNet / newInc : 0;
   var totalCicilan = M.cicilan.reduce(function (s, c) { return s + c.monthly; }, 0);
   var newDTI = newInc > 0 ? totalCicilan / newInc : 0;
-  var incColor = incPct >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]";
-  var expColor = expPct <= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]";
-  var srColor = newSR >= M.savingsRate ? "text-[#4A8C6F]" : "text-[#C44B4B]";
-  var dtiColor = newDTI < 0.3 ? "text-[#4A8C6F]" : (newDTI < 0.5 ? "text-[#D4A24E]" : "text-[#C44B4B]");
-  var netColor = newNet >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]";
+  var incColor = incPct >= 0 ? "text-c-success" : "text-c-danger";
+  var expColor = expPct <= 0 ? "text-c-success" : "text-c-danger";
+  var srColor = newSR >= M.savingsRate ? "text-c-success" : "text-c-danger";
+  var dtiColor = newDTI < 0.3 ? "text-c-success" : (newDTI < 0.5 ? "text-c-warning" : "text-c-danger");
+  var netColor = newNet >= 0 ? "text-c-success" : "text-c-danger";
   document.getElementById("scenarioCards").innerHTML =
     '<div class="scenario-card p-4 text-center min-w-0"><div class="text-[10px] uppercase mb-1" style="color: var(--c-sub);">New Income</div><div class="mono font-bold break-words ' + incColor + '">Rp' + fmt(Math.round(newInc)) + '</div></div>' +
     '<div class="scenario-card p-4 text-center min-w-0"><div class="text-[10px] uppercase mb-1" style="color: var(--c-sub);">New Expense</div><div class="mono font-bold break-words ' + expColor + '">Rp' + fmt(Math.round(newExp)) + '</div></div>' +
@@ -736,9 +736,9 @@ function updateScenario() {
     '<div style="overflow-x:auto"><table class="w-full" style="min-width:380px"><thead><tr class="border-b" style="border-color: rgba(53,88,114,0.08); font-size: 10px; color: var(--c-sub); text-transform: uppercase; letter-spacing: 0.05em;"><th class="p-2 text-left">Metric</th><th class="p-2 text-right">Current</th><th class="p-2 text-right">Scenario</th><th class="p-2 text-right">Δ</th></tr></thead><tbody>' +
     '<tr class="border-b" style="border-color: rgba(53,88,114,0.04);"><td class="p-2">Income</td><td class="p-2 text-right mono">Rp' + fmt(M.income) + '</td><td class="p-2 text-right mono ' + incColor + '">Rp' + fmt(Math.round(newInc)) + '</td><td class="p-2 text-right mono">' + (incPct >= 0 ? "+" : "") + incPct + "%</td></tr>" +
     '<tr class="border-b" style="border-color: rgba(53,88,114,0.04);"><td class="p-2">Expense</td><td class="p-2 text-right mono">Rp' + fmt(M.expense) + '</td><td class="p-2 text-right mono ' + expColor + '">Rp' + fmt(Math.round(newExp)) + '</td><td class="p-2 text-right mono">' + (expPct >= 0 ? "+" : "") + expPct + "%</td></tr>" +
-    '<tr class="border-b" style="border-color: rgba(53,88,114,0.04);"><td class="p-2">Net Balance</td><td class="p-2 text-right mono">Rp' + fmt(M.net) + '</td><td class="p-2 text-right mono ' + netColor + '">Rp' + fmt(Math.abs(Math.round(newNet))) + '</td><td class="p-2 text-right mono ' + (netDelta >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (netDelta >= 0 ? "+" : "") + fmt(netDelta) + "</td></tr>" +
+    '<tr class="border-b" style="border-color: rgba(53,88,114,0.04);"><td class="p-2">Net Balance</td><td class="p-2 text-right mono">Rp' + fmt(M.net) + '</td><td class="p-2 text-right mono ' + netColor + '">Rp' + fmt(Math.abs(Math.round(newNet))) + '</td><td class="p-2 text-right mono ' + (netDelta >= 0 ? "text-c-success" : "text-c-danger") + '">' + (netDelta >= 0 ? "+" : "") + fmt(netDelta) + "</td></tr>" +
     '<tr class="border-b" style="border-color: rgba(53,88,114,0.04);"><td class="p-2">Savings Rate</td><td class="p-2 text-right mono">' + pct(M.savingsRate) + '</td><td class="p-2 text-right mono font-bold ' + srColor + '">' + pct(newSR) + '</td><td class="p-2 text-right mono ' + srColor + '">' + (newSR >= M.savingsRate ? "+" : "") + pct(srDelta) + "</td></tr>" +
-    '<tr><td class="p-2">DTI Ratio</td><td class="p-2 text-right mono">' + pct(M.dti) + '</td><td class="p-2 text-right mono">' + pct(newDTI) + '</td><td class="p-2 text-right mono ' + (newDTI <= M.dti ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (newDTI <= M.dti ? "↓" : "↑") + " " + pct(dtiDelta) + "</td></tr>" +
+    '<tr><td class="p-2">DTI Ratio</td><td class="p-2 text-right mono">' + pct(M.dti) + '</td><td class="p-2 text-right mono">' + pct(newDTI) + '</td><td class="p-2 text-right mono ' + (newDTI <= M.dti ? "text-c-success" : "text-c-danger") + '">' + (newDTI <= M.dti ? "↓" : "↑") + " " + pct(dtiDelta) + "</td></tr>" +
     "</tbody></table></div>";
   if (charts.sc) { charts.sc.data.datasets[0].data = [M.savingsRate * 100, newSR * 100]; charts.sc.update(); }
 }
@@ -756,13 +756,13 @@ function renderCreditCard() {
     var minPay = Math.max(c.minPayment, Math.round(c.balance * c.minPaymentPct / 100));
     return '<div class="card p-5 mb-3"><div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px;min-height:40px;"><div><h3 class="font-semibold">' + esc(c.name) + ' <button onclick="showEditCreditCard(' + idx + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:11px;margin-left:4px;"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button></h3><p class="text-xs" style="color: var(--c-sub);">Limit: Rp' + fmt(c.limit) + " · Statement: " + ordinal(c.statementDay) + " · Due: " + ordinal(c.dueDay) + '</p></div><div class="text-right flex-shrink-0"><div class="mono text-lg font-bold" style="color: var(--c-ink);">Rp' + fmt(c.balance) + '</div><div class="text-xs" style="color:' + utilColor + ';">' + utilization + "% utilized</div></div></div>" +
       '<div style="height:6px;border-radius:3px;margin-bottom:16px;background:var(--c-bg);"><div style="height:6px;border-radius:3px;width:' + utilization + "%;background:" + utilColor + ';"></div></div>' +
-      '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"><div><span style="color:var(--c-sub);">Min Payment</span><br><span class="mono">Rp' + fmt(minPay) + '</span></div><div><span style="color:var(--c-sub);">Interest</span><br><span class="mono">' + c.interestRate + '%/mo</span></div><div><span style="color:var(--c-sub);">Annual Fee</span><br><span class="mono">Rp' + fmt(c.annualFee) + '</span></div><div><span style="color:var(--c-sub);">Available</span><br><span class="mono text-[#4A8C6F]">Rp' + fmt(c.limit - c.balance) + "</span></div></div></div>";
+      '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"><div><span style="color:var(--c-sub);">Min Payment</span><br><span class="mono">Rp' + fmt(minPay) + '</span></div><div><span style="color:var(--c-sub);">Interest</span><br><span class="mono">' + c.interestRate + '%/mo</span></div><div><span style="color:var(--c-sub);">Annual Fee</span><br><span class="mono">Rp' + fmt(c.annualFee) + '</span></div><div><span style="color:var(--c-sub);">Available</span><br><span class="mono text-c-success">Rp' + fmt(c.limit - c.balance) + "</span></div></div></div>";
   }).join("");
   var totalBalance = M.creditCards.reduce(function (s, c) { return s + c.balance; }, 0);
   var totalLimit = M.creditCards.reduce(function (s, c) { return s + c.limit; }, 0);
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Credit Card</h1><p class="page-subtitle">Track credit card balances, utilization, and billing cycles</p>' +
     '<div class="flex mb-4"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5 w-full sm:w-auto" onclick="showAddCreditCard()"><i data-lucide="plus" class="w-4 h-4"></i> Add Card</button></div>' +
-    '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4"><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-[#6B7D8E] uppercase">Total Balance</div><div class="mono font-bold text-[#C44B4B] break-words">Rp' + fmt(totalBalance) + '</div></div><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-[#6B7D8E] uppercase">Total Limit</div><div class="mono font-bold break-words">Rp' + fmt(totalLimit) + '</div></div><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-[#6B7D8E] uppercase">Utilization</div><div class="mono font-bold">' + (totalLimit > 0 ? (totalBalance / totalLimit * 100).toFixed(0) : 0) + "%</div></div></div>" +
+    '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4"><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-c-sub uppercase">Total Balance</div><div class="mono font-bold text-c-danger break-words">Rp' + fmt(totalBalance) + '</div></div><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-c-sub uppercase">Total Limit</div><div class="mono font-bold break-words">Rp' + fmt(totalLimit) + '</div></div><div class="card p-3 text-center min-w-0"><div class="text-[10px] text-c-sub uppercase">Utilization</div><div class="mono font-bold">' + (totalLimit > 0 ? (totalBalance / totalLimit * 100).toFixed(0) : 0) + "%</div></div></div>" +
     (cards || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No credit cards</span></div>');
 }
 
@@ -772,7 +772,7 @@ function renderAssets() {
     var interest = d.amount * (d.rate / 100) * (d.tenor / 12);
     var matVal = d.amount + interest;
     var isActive = d.status === "active";
-    return '<div class="card p-4 mb-2"><div style="display:flex;align-items:center;justify-content:space-between;"><div><span class="text-sm font-medium">' + esc(d.bank) + ' <button onclick="showEditDeposit(' + idx + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:11px;margin-left:4px;"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button></span><span class="text-xs ml-2" style="color: var(--c-sub);">' + d.rate + "% p.a. · " + d.tenor + 'mo</span></div><div class="text-right"><span class="mono text-sm font-bold">Rp' + fmt(d.amount) + '</span><span class="ml-2 text-xs px-1.5 py-0.5 rounded ' + (isActive ? "text-[#4A8C6F] bg-[rgba(74,140,111,0.08)]" : "text-[#6B7D8E] bg-[rgba(107,125,142,0.08)]") + '">' + (isActive ? "Active" : "Matured") + '</span></div></div><div class="grid grid-cols-3 gap-2 mt-2 text-xs"><div><span style="color:var(--c-sub);">Interest</span><br><span class="mono text-[#4A8C6F]">Rp' + fmt(Math.round(interest)) + '</span></div><div><span style="color:var(--c-sub);">Maturity Value</span><br><span class="mono">Rp' + fmt(Math.round(matVal)) + '</span></div><div><span style="color:var(--c-sub);">' + (isActive ? "Matures" : "Matured") + "</span><br><span class=\"mono\">" + (d.maturity || "").slice(0, 10) + "</span></div></div></div>";
+    return '<div class="card p-4 mb-2"><div style="display:flex;align-items:center;justify-content:space-between;"><div><span class="text-sm font-medium">' + esc(d.bank) + ' <button onclick="showEditDeposit(' + idx + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:11px;margin-left:4px;"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button></span><span class="text-xs ml-2" style="color: var(--c-sub);">' + d.rate + "% p.a. · " + d.tenor + 'mo</span></div><div class="text-right"><span class="mono text-sm font-bold">Rp' + fmt(d.amount) + '</span><span class="ml-2 text-xs px-1.5 py-0.5 rounded ' + (isActive ? "text-c-success bg-[rgba(74,140,111,0.08)]" : "text-c-sub bg-[rgba(107,125,142,0.08)]") + '">' + (isActive ? "Active" : "Matured") + '</span></div></div><div class="grid grid-cols-3 gap-2 mt-2 text-xs"><div><span style="color:var(--c-sub);">Interest</span><br><span class="mono text-c-success">Rp' + fmt(Math.round(interest)) + '</span></div><div><span style="color:var(--c-sub);">Maturity Value</span><br><span class="mono">Rp' + fmt(Math.round(matVal)) + '</span></div><div><span style="color:var(--c-sub);">' + (isActive ? "Matures" : "Matured") + "</span><br><span class=\"mono\">" + (d.maturity || "").slice(0, 10) + "</span></div></div></div>";
   }).join("");
   var totalDep = M.deposits.reduce(function (s, d) { return s + d.amount; }, 0);
   var totalPorto = M.portfolios.reduce(function (s, p) { return s + p.value; }, 0);
@@ -804,15 +804,15 @@ function renderWallets() {
     var txnRows = (w.activity || []).slice(0, 8).map(function (t) {
       var isIn = t.type === "income" || t.type === "transfer_in";
       var icon = t.type === "income" ? "arrow-down-left" : t.type === "transfer_in" ? "arrow-right-left" : t.type === "transfer_out" ? "arrow-right-left" : "shopping-cart";
-      return '<div class="flex items-center gap-2 py-1.5 text-[11px]" style="border-bottom:1px solid rgba(53,88,114,0.04);"><span class="mono flex-shrink-0" style="color:var(--c-sub);width:62px;">' + (t.date || "").slice(5) + '</span><i data-lucide="' + icon + '" class="w-3 h-3 flex-shrink-0" style="color:' + (isIn ? "var(--c-success)" : "var(--c-danger)") + ';"></i><span class="flex-1 truncate" style="color:var(--c-sub);">' + esc(t.description || t.cat || "") + '</span><span class="mono font-medium flex-shrink-0 ' + (isIn ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (isIn ? "+" : "−") + "Rp" + fmt(t.amount) + "</span></div>";
+      return '<div class="flex items-center gap-2 py-1.5 text-[11px]" style="border-bottom:1px solid rgba(53,88,114,0.04);"><span class="mono flex-shrink-0" style="color:var(--c-sub);width:62px;">' + (t.date || "").slice(5) + '</span><i data-lucide="' + icon + '" class="w-3 h-3 flex-shrink-0" style="color:' + (isIn ? "var(--c-success)" : "var(--c-danger)") + ';"></i><span class="flex-1 truncate" style="color:var(--c-sub);">' + esc(t.description || t.cat || "") + '</span><span class="mono font-medium flex-shrink-0 ' + (isIn ? "text-c-success" : "text-c-danger") + '">' + (isIn ? "+" : "−") + "Rp" + fmt(t.amount) + "</span></div>";
     }).join("");
     return '<div class="card p-4 mb-3" onclick="toggleWalletDetail(this)" style="cursor:pointer;">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;"><div style="display:flex;align-items:center;gap:10px;"><div style="width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:' + iconBg + ';"><i data-lucide="' + walletIcon + '" class="w-4 h-4" style="color:' + iconColor + ';"></i></div><div><div class="text-sm font-semibold">' + esc(w.name) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + esc(w.number || w.type) + "</div></div></div>" +
-      '<div class="text-right"><div class="mono text-base font-bold ' + (isNeg ? "text-[#C44B4B]" : "text-[#4A8C6F]") + '">Rp' + fmt(Math.abs(bal)) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + (isNeg ? "deficit" : "available") + '</div></div><button class="flex-shrink-0 p-2" style="color:var(--c-sub);background:none;border:none;cursor:pointer;" onclick="event.stopPropagation();showWalletActions(' + idx + ')" aria-label="Wallet actions"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button></div>' +
-      '<div class="wallet-detail" style="display:none;margin-top:16px;padding-top:12px;border-top:1px solid var(--c-border);"><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Reconciliation</div><div class="grid grid-cols-2 gap-2 mb-3"><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Income</span><span class="mono text-[#4A8C6F]">+Rp' + fmt(bd.income || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Transfers In</span><span class="mono text-[#4A8C6F]">+Rp' + fmt(bd.transfersIn || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Expenses</span><span class="mono text-[#C44B4B]">−Rp' + fmt(bd.expenses || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Transfers Out</span><span class="mono text-[#C44B4B]">−Rp' + fmt(bd.transfersOut || 0) + '</span></div></div><div class="flex justify-between text-xs font-semibold px-2 py-2 rounded mb-3" style="background:rgba(53,88,114,0.04);"><span>Net Balance</span><span class="mono ' + (bal >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">Rp' + fmt(Math.abs(bal)) + '</span></div><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Activity</div>' + (txnRows || '<div class="text-xs" style="color:var(--c-sub);">No transactions yet</div>') + "</div></div>";
+      '<div class="text-right"><div class="mono text-base font-bold ' + (isNeg ? "text-c-danger" : "text-c-success") + '">Rp' + fmt(Math.abs(bal)) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + (isNeg ? "deficit" : "available") + '</div></div><button class="flex-shrink-0 p-2" style="color:var(--c-sub);background:none;border:none;cursor:pointer;" onclick="event.stopPropagation();showWalletActions(' + idx + ')" aria-label="Wallet actions"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button></div>' +
+      '<div class="wallet-detail" style="display:none;margin-top:16px;padding-top:12px;border-top:1px solid var(--c-border);"><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Reconciliation</div><div class="grid grid-cols-2 gap-2 mb-3"><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Income</span><span class="mono text-c-success">+Rp' + fmt(bd.income || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Transfers In</span><span class="mono text-c-success">+Rp' + fmt(bd.transfersIn || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Expenses</span><span class="mono text-c-danger">−Rp' + fmt(bd.expenses || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Transfers Out</span><span class="mono text-c-danger">−Rp' + fmt(bd.transfersOut || 0) + '</span></div></div><div class="flex justify-between text-xs font-semibold px-2 py-2 rounded mb-3" style="background:rgba(53,88,114,0.04);"><span>Net Balance</span><span class="mono ' + (bal >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(Math.abs(bal)) + '</span></div><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Activity</div>' + (txnRows || '<div class="text-xs" style="color:var(--c-sub);">No transactions yet</div>') + "</div></div>";
   }).join("");
   return '<h1 class="text-2xl font-bold" style="color:var(--c-primary);">Wallets</h1><p class="page-subtitle">Track balances — income, expenses, and transfers — all reconcilable</p>' +
-    '<div class="card p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><div class="text-[10px] uppercase" style="color:var(--c-sub);">Total Liquid</div><div class="mono text-lg font-bold ' + (totalLiquid >= 0 ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">Rp' + fmt(Math.abs(totalLiquid)) + '</div></div><div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showAddWallet()"><i data-lucide="plus" class="w-4 h-4"></i> Add Wallet</button><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showTransfer()"><i data-lucide="arrow-left-right" class="w-4 h-4"></i> Transfer</button></div></div>' +
+    '<div class="card p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><div class="text-[10px] uppercase" style="color:var(--c-sub);">Total Liquid</div><div class="mono text-lg font-bold ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(Math.abs(totalLiquid)) + '</div></div><div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showAddWallet()"><i data-lucide="plus" class="w-4 h-4"></i> Add Wallet</button><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showTransfer()"><i data-lucide="arrow-left-right" class="w-4 h-4"></i> Transfer</button></div></div>' +
     (walletCards || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No wallets</span></div>');
 }
 function toggleWalletDetail(card) { var d = card.querySelector(".wallet-detail"); if (d) d.style.display = d.style.display === "block" ? "none" : "block"; }
@@ -827,11 +827,11 @@ function renderGoals() {
     var earmarkRows = M.earmarks.filter(function (e) { return e.goal === g.name; }).map(function (e) {
       return '<div class="flex items-center justify-between text-[11px] py-1 px-2 rounded" style="background:rgba(53,88,114,0.02);"><span style="color:var(--c-sub);">' + esc(e.source) + ' <button onclick="event.stopPropagation();deleteEarmark(' + e.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);">×</button></span><span class="mono font-medium" style="color:var(--c-ink);">Rp' + fmt(e.amount) + "</span></div>";
     }).join("");
-    return '<div class="card p-5 mb-3"><div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px;"><div class="flex items-center gap-3"><div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:rgba(122,170,206,0.10);"><i data-lucide="' + (g.icon || "target") + '" class="w-5 h-5" style="color:var(--c-focus);"></i></div><div><h3 class="font-semibold">' + esc(g.name) + ' <button onclick="showEditGoal(' + idx + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:11px;margin-left:4px;"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button></h3><p class="text-xs" style="color:var(--c-sub);">Target: Rp' + fmt(g.target) + '</p></div></div><div class="text-right"><div class="mono text-lg font-bold ' + (prog >= g.target ? "text-[#4A8C6F]" : "text-[#355872]") + '">Rp' + fmt(prog) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + pctD.toFixed(0) + "%</div></div></div>" +
+    return '<div class="card p-5 mb-3"><div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:12px;"><div class="flex items-center gap-3"><div style="width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:rgba(122,170,206,0.10);"><i data-lucide="' + (g.icon || "target") + '" class="w-5 h-5" style="color:var(--c-focus);"></i></div><div><h3 class="font-semibold">' + esc(g.name) + ' <button onclick="showEditGoal(' + idx + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);font-size:11px;margin-left:4px;"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button></h3><p class="text-xs" style="color:var(--c-sub);">Target: Rp' + fmt(g.target) + '</p></div></div><div class="text-right"><div class="mono text-lg font-bold ' + (prog >= g.target ? "text-c-success" : "text-c-primary") + '">Rp' + fmt(prog) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + pctD.toFixed(0) + "%</div></div></div>" +
       '<div style="height:8px;border-radius:4px;margin-bottom:16px;background:var(--c-bg);"><div style="height:8px;border-radius:4px;width:' + Math.min(pctD, 100) + "%;background:" + (pctD >= 100 ? "var(--c-success)" : "var(--c-focus)") + ';"></div></div><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Earmarked From</div>' + (earmarkRows || '<div class="text-xs" style="color:var(--c-sub);">No allocations yet</div>') + '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;"><span class="text-xs" style="color:var(--c-sub);">' + (rem > 0 ? "Rp" + fmt(rem) + " remaining" : "Goal reached!") + '</span><button class="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium" style="background:rgba(122,170,206,0.10);color:var(--c-focus);" onclick="event.stopPropagation();showAddEarmark(' + idx + ')"><i data-lucide="plus" class="w-3 h-3"></i> Allocate</button></div></div>';
   }).join("");
   return '<h1 class="text-2xl font-bold" style="color:var(--c-primary);">Goals</h1><p class="page-subtitle">Earmark money from wallets and assets toward your savings targets</p>' +
-    '<div class="card p-4 mb-4" style="display:flex;align-items:center;justify-content:space-between;"><div><div class="text-[10px] uppercase" style="color:var(--c-sub);">Total Earmarked</div><div class="mono text-lg font-bold text-[#355872]">Rp' + fmt(totalEarmarked) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">across ' + M.goals.length + ' goals</div></div><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center gap-1.5" onclick="showAddGoal()"><i data-lucide="plus" class="w-4 h-4"></i> New Goal</button></div>' +
+    '<div class="card p-4 mb-4" style="display:flex;align-items:center;justify-content:space-between;"><div><div class="text-[10px] uppercase" style="color:var(--c-sub);">Total Earmarked</div><div class="mono text-lg font-bold text-c-primary">Rp' + fmt(totalEarmarked) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">across ' + M.goals.length + ' goals</div></div><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center gap-1.5" onclick="showAddGoal()"><i data-lucide="plus" class="w-4 h-4"></i> New Goal</button></div>' +
     (goalCards || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No goals yet</span></div>');
 }
 
@@ -849,10 +849,10 @@ function renderAPI() {
     return '<div class="flex flex-col gap-1 py-2.5" style="border-bottom:1px solid rgba(53,88,114,0.04);"><div class="flex items-center gap-2 flex-wrap"><span class="px-1.5 py-0.5 rounded text-white font-mono" style="font-size: 10px; background: var(--c-primary);">' + e[0] + '</span><span class="mono text-xs break-all">' + e[1] + '</span></div><div class="text-xs" style="color: var(--c-sub);">' + e[2] + "</div></div>";
   }).join("");
   var tokenRows = (M._tokens || []).map(function (t) { return '<tr><td class="p-2">' + esc(t.label) + '</td><td class="p-2 mono text-xs">' + esc(t.prefix) + '</td><td class="p-2 text-xs" style="color:var(--c-sub);">' + (t.created_at || "").slice(0, 10) + '</td><td class="p-2"><button class="text-xs hover:underline" style="color:var(--c-danger);" onclick="revokeToken(' + t.id + ')">Revoke</button></td></tr>'; }).join("");
-  return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">API & AI</h1><p class="page-subtitle">Manage API tokens and view integration docs for AI agents</p>' +
+  return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">API Keys</h1><p class="page-subtitle">Manage API tokens for AI agents and integrations</p>' +
     '<div class="card p-5 mb-4"><div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3"><div class="section-title" style="margin-bottom:0;">Active Tokens</div><button class="btn-primary px-3 py-1.5 rounded-lg text-xs flex items-center justify-center gap-1 w-full sm:w-auto" onclick="generateToken()"><i data-lucide="plus" class="w-3.5 h-3.5"></i> Generate</button></div>' +
-    '<div id="newTokenWrap"></div><div class="overflow-x-auto"><table class="w-full text-sm" style="min-width:380px"><thead><tr class="border-b" style="font-size:10px;color:var(--c-sub);text-transform:uppercase;letter-spacing:0.05em;border-color:rgba(53,88,114,0.08);"><th class="p-2 text-left">Label</th><th class="p-2 text-left">Prefix</th><th class="p-2 text-left">Created</th><th class="p-2"></th></tr></thead><tbody>' + (tokenRows || '<tr><td colspan="4" class="p-2 text-xs" style="color:var(--c-sub);">No tokens</td></tr>') + "</tbody></table></div></div>" +
-    '<div class="card p-5"><div class="flex items-center justify-between mb-2"><div class="section-title" style="margin-bottom:0;">Quick Start</div><button class="text-xs flex items-center gap-1 px-2 py-1 rounded" style="color:var(--c-sub);background:rgba(53,88,114,0.04);" onclick="copyCode(\'apiQuickStart\')"><i data-lucide="copy" class="w-3 h-3"></i> Copy</button></div><pre id="apiQuickStart" class="code-block p-4 rounded-lg text-xs mb-4" style="background:#1e293b;color:#e2e8f0;">export KOTECASH_TOKEN="kote_..."\nexport KOTECASH_BASE="' + API_BASE + '"\n\ncurl -H "Authorization: Bearer $KOTECASH_TOKEN" \\\n     "$KOTECASH_BASE/api/dashboard"</pre><div class="section-title">Endpoints</div>' + apiCards + "</div>";
+    '<div id="newTokenWrap"></div><div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b" style="font-size:10px;color:var(--c-sub);text-transform:uppercase;letter-spacing:0.05em;border-color:rgba(53,88,114,0.08);"><th class="p-2 text-left">Label</th><th class="p-2 text-left">Prefix</th><th class="p-2 text-left">Created</th><th class="p-2"></th></tr></thead><tbody id="tokenTableBody">' + (tokenRows || '<tr><td colspan="4" class="p-2 text-xs" style="color:var(--c-sub);">No tokens</td></tr>') + "</tbody></table></div></div>" +
+    '<div class="card p-5"><div class="flex items-center justify-between mb-2"><div class="section-title" style="margin-bottom:0;">Quick Start</div><button class="text-xs flex items-center gap-1 px-2 py-1 rounded" style="color:var(--c-sub);background:rgba(53,88,114,0.04);" onclick="copyCode(\'apiQuickStart\')"><i data-lucide="copy" class="w-3 h-3"></i> Copy</button></div><pre id="apiQuickStart" class="code-block p-4 rounded-lg text-xs mb-4" style="background:var(--c-primary);color:#e2e8f0;">export KOTECASH_TOKEN="kote_..."\nexport KOTECASH_BASE="' + API_BASE + '"\n\ncurl -H "Authorization: Bearer $KOTECASH_TOKEN" \\\n     "$KOTECASH_BASE/api/dashboard"</pre><div class="section-title">Endpoints</div>' + apiCards + "</div>";
 }
 function copyCode(id) {
   var el = document.getElementById(id);
@@ -1118,7 +1118,17 @@ async function generateToken() {
   var label = prompt("Token label?", "hermes-agent"); if (!label) return;
   try { var r = await api("/api/tokens", { method: "POST", body: { label: label } }); document.getElementById("newTokenWrap").innerHTML = '<div class="mb-3 p-3 rounded-lg" style="background:rgba(74,140,111,0.06);"><div class="text-[10px] uppercase mb-1" style="color:var(--c-sub);">Token (shown once)</div><code class="text-xs break-all">' + esc(r.token) + "</code></div>"; await loadTokens(); } catch (e) { toast(e.message, true); }
 }
-async function loadTokens() { try { M._tokens = await api("/api/tokens"); navigate("api"); } catch (e) {} }
+async function loadTokens() {
+  try {
+    M._tokens = await api("/api/tokens");
+    var tbody = document.getElementById("tokenTableBody");
+    if (!tbody) return;
+    tbody.innerHTML = (M._tokens || []).map(function (t) {
+      return '<tr><td class="p-2">' + esc(t.label) + '</td><td class="p-2 mono text-xs">' + esc(t.prefix) + '</td><td class="p-2 text-xs" style="color:var(--c-sub);">' + (t.created_at || "").slice(0, 10) + '</td><td class="p-2"><button class="text-xs hover:underline" style="color:var(--c-danger);" onclick="revokeToken(' + t.id + ')" aria-label="Revoke token ' + esc(t.label) + '">Revoke</button></td></tr>';
+    }).join("") || '<tr><td colspan="4" class="p-2 text-xs" style="color:var(--c-sub);">No tokens</td></tr>';
+    if (window.lucide) lucide.createIcons();
+  } catch (e) {}
+}
 async function revokeToken(id) { if (!confirm("Revoke this token?")) return; try { await api("/api/tokens/" + id, { method: "DELETE" }); await loadTokens(); toast("Revoked"); } catch (e) { toast(e.message, true); } }
 
 /* Logout */

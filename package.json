@@ -10,6 +10,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "db:migrations:apply": "wrangler d1 migrations apply DB --remote",
+    "db:migrations:local": "wrangler d1 migrations apply kotecash-db --local",
+    "db:seed:local": "wrangler d1 execute kotecash-db --local --file db/seed.sql",
     "deploy": "npm run db:migrations:apply && wrangler deploy",
     "test": "vitest run",
     "astro": "astro"

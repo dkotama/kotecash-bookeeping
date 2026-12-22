@@ -42,7 +42,15 @@ describe('movements route', () => {
     const res = await req(app, env, '?wallet_id=6');
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual([{ id: 1, amount: 100 }]);
+    expect(body).toEqual([
+      {
+        id: 1,
+        amount: 100,
+        kind: 'uncategorized',
+        status: 'posted',
+        label: '? Belum jelas',
+      },
+    ]);
     const sql = (db as any).prepare.mock.calls.map((c: any) => c[0]).join('\n');
     expect(sql).toMatch(/src_id.*6|src_kind.*wallet/);
   });

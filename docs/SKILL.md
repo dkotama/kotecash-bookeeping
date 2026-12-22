@@ -95,13 +95,23 @@ The universal write primitive. One row per money movement.
   "dst_id": null
 }
 ```
-- `amount` must be > 0. Direction is src→dst.
+- `amount` must be a **JSON number** that is a positive safe integer (rupiah, no decimals, no strings).
+  - Wrong: `{ "amount": "50000" }` -> `400 amount_not_number`
+  - Right: `{ "amount": 50000 }`
 - `src_kind`/`dst_kind` ∈ `wallet` | `deposit` | `portfolio` | `credit_card` | `cicilan` | `null` (null = outside world). `src_id`/`dst_id` are null when the kind is null. **At least one end must be a real account.**
-- null src = income (outside→account); null dst = expense (account→outside).
-- `category_id` is the P&L dimension (optional for pure transfers).
-- `GET /api/movements` filters: `?wallet_id=&category=&month=YYYY-MM&q=`. `wallet_id` matches either end.
-- `POST /api/movements/batch` → `{ "items": [ {…same shape…}, … ] }` for monthly bills etc.
-- `PUT /api/movements/:id` (full replace), `DELETE /api/movements/:id`.
+- **Kinds (`kind`)**: the server assigns `kind` automatically from `src_kind`/`dst_kind` and `category_id`:
+  - `transfer` (`wallet` → `wallet`)
+  - `card_payment` (`wallet` → `credit_card`)
+  - `cicilan_payment` (`wallet` → `cicilan`)
+  - `investment` (`wallet` ↔ `deposit` or `portfolio`)
+  - `income` (`outside` → `wallet` with income category)
+  - `expense` (`wallet` or `credit_card` → `outside` with expense category)
+  - `uncategorized` (outside flow without matching category)
+  - Future phases reserve: `adjustment`, `interest`, `pair`, `passthrough`, `debt`.
+- **Category rule**: `category_id` is required only for `income` and `expense`. Structural transfers (`transfer`, `card_payment`, `cicilan_payment`, `investment`) do not need a category.
+- `GET /api/movements` filters: `?wallet_id=&category=&kind=&month=YYYY-MM&q=`. `wallet_id` matches either end. Returns `kind`, `status`, and `label`.
+- `POST /api/movements/batch` → `{ "items": [ {…same shape…}, … ] }`. Validates all rows first; on any error returns `400` with `index` (0-based), `code`, and `field`, and saves zero rows.
+- `PUT /api/movements/:id` (full replace), `DELETE /api/movements/:id`. All `PUT` and `DELETE` endpoints return `404 not_found` if no row matched.
 
 > **Backwards compat:** `GET /api/transactions` still works as a **read-only** view (maps movements → old `{type, category_id, …}` shape) so existing consumers keep running. Writes go to `/api/movements`.
 
@@ -172,6 +182,7 @@ Templates that auto-generate movements on a schedule. Sweep runs lazily on each 
 
 ### Read-only aggregates (use these to answer questions, NOT manual math)
 - `GET /api/dashboard?month=2026-06` → income, expense, sisa, totalLiquid, totalFree, totalEarmarked, totalCC, totalDeposits, totalPortfolios, totalAssets, totalCicilanSisa, netWorth, savingsRate, savingsTier, dti, dtiTier
+- `GET /api/stats?month=2026-06` or `GET /api/stats?period=all` → `byKind` (one line per kind with count and total), `income`, `expense`, `uncategorized` (`count`, `total`), `expenseByCategory` (expense kind only), and `proof` (wallet cash-flow proof: `startBalance`, `terms`, `endBalance`, `difference`, `balanced`). Only `posted` movements count.
 - `GET /api/net-worth` → **6-month historical time-series**, reconstructed as-of each month-end:
   ```json
   { "snapshots": [ { "month": "2026-01", "assets": 73850000, "liabilities": 54500000, "netWorth": 19350000 }, ... ], "delta": 5000000 }
@@ -189,9 +200,18 @@ Templates that auto-generate movements on a schedule. Sweep runs lazily on each 
 
 ---
 
-## Currency & Format
-- All amounts are **IDR integers** (rupiah, no decimals). e.g. `45000` = Rp45.000.
+## Currency, Format & Error Codes
+- All amounts are **IDR integers** (rupiah, no decimals) sent as a **JSON number**. e.g. `45000` = Rp45.000.
+  - Wrong: `"amount": "50000"` -> rejected with `400`
+  - Right: `"amount": 50000`
 - Dates: `YYYY-MM-DD`. Months: `YYYY-MM`.
+- Standard error body: `{ "error": "...", "code": "...", "field": "..." }`
+  - `400 amount_required`: amount is missing or null
+  - `400 amount_not_number`: amount is not a JSON number (for example a string `"50000"`)
+  - `400 amount_not_integer`: amount has decimals or is not a safe integer (for example `1.5`)
+  - `400 amount_not_positive`: amount is `<= 0`
+  - `400 field_not_supported`: field not supported on this route (for example `initial_balance` on `PUT /api/wallets/:id`)
+  - `404 not_found`: `PUT` or `DELETE` matched no row
 
 ## Health Tiers (for interpretation)
 - **Savings Rate:** ≥30% Outstanding · ≥20% Excellent · ≥10% Good · <10% Needs Improvement

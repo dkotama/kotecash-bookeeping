@@ -98,65 +98,65 @@ INSERT INTO recurring_templates (id, user_id, frequency, day_of_month, month_of_
 
 -- ── Movements: prior months (net-worth trend history) ─────────
 -- February 2026
-INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id) VALUES
-  (1, '2026-02-25', 15000000, 'Salary February', 1, NULL, NULL, 'wallet', 1),
-  (1, '2026-02-05', 3000000,  'Rent February',   8, 'wallet', 1, NULL, NULL),
-  (1, '2026-02-15', 4000000,  'Car Loan Feb',    11,'wallet', 1, 'cicilan', 1),
-  (1, '2026-02-10', 1200000,  'Utilities Feb',   6, 'wallet', 1, NULL, NULL),
-  (1, '2026-02-12',  850000,  'Groceries Feb',   3, 'wallet', 1, NULL, NULL),
-  (1, '2026-02-18',  420000,  'Dining Feb',      5, 'wallet', 1, NULL, NULL);
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
+  (1, '2026-02-25', 15000000, 'Salary February', 1, NULL, NULL, 'wallet', 1, 'income'),
+  (1, '2026-02-05', 3000000,  'Rent February',   8, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-02-15', 4000000,  'Car Loan Feb',    11,'wallet', 1, 'cicilan', 1, 'cicilan_payment'),
+  (1, '2026-02-10', 1200000,  'Utilities Feb',   6, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-02-12',  850000,  'Groceries Feb',   3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-02-18',  420000,  'Dining Feb',      5, 'wallet', 1, NULL, NULL, 'expense');
 
 -- March 2026
-INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id) VALUES
-  (1, '2026-03-25', 15000000, 'Salary March',    1, NULL, NULL, 'wallet', 1),
-  (1, '2026-03-05', 3000000,  'Rent March',      8, 'wallet', 1, NULL, NULL),
-  (1, '2026-03-15', 4000000,  'Car Loan Mar',    11,'wallet', 1, 'cicilan', 1),
-  (1, '2026-03-10', 1200000,  'Utilities Mar',   6, 'wallet', 1, NULL, NULL),
-  (1, '2026-03-12', 1100000,  'Groceries Mar',   3, 'wallet', 1, NULL, NULL),
-  (1, '2026-03-20',  650000,  'Transport Mar',   4, 'wallet', 1, NULL, NULL),
-  (1, '2026-03-28', 1500000,  'Mutual fund sale',2, 'portfolio', 2, 'wallet', 1);
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
+  (1, '2026-03-25', 15000000, 'Salary March',    1, NULL, NULL, 'wallet', 1, 'income'),
+  (1, '2026-03-05', 3000000,  'Rent March',      8, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-03-15', 4000000,  'Car Loan Mar',    11,'wallet', 1, 'cicilan', 1, 'cicilan_payment'),
+  (1, '2026-03-10', 1200000,  'Utilities Mar',   6, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-03-12', 1100000,  'Groceries Mar',   3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-03-20',  650000,  'Transport Mar',   4, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-03-28', 1500000,  'Mutual fund sale',2, 'portfolio', 2, 'wallet', 1, 'investment');
 
 -- April 2026
-INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id) VALUES
-  (1, '2026-04-25', 15000000, 'Salary April',    1, NULL, NULL, 'wallet', 1),
-  (1, '2026-04-05', 3000000,  'Rent April',      8, 'wallet', 1, NULL, NULL),
-  (1, '2026-04-15', 4000000,  'Car Loan Apr',    11,'wallet', 1, 'cicilan', 1),
-  (1, '2026-04-10', 1200000,  'Utilities Apr',   6, 'wallet', 1, NULL, NULL),
-  (1, '2026-04-14', 1250000,  'Groceries Apr',   3, 'wallet', 1, NULL, NULL),
-  (1, '2026-04-22',  780000,  'Shopping Apr',    10,'wallet', 1, NULL, NULL);
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
+  (1, '2026-04-25', 15000000, 'Salary April',    1, NULL, NULL, 'wallet', 1, 'income'),
+  (1, '2026-04-05', 3000000,  'Rent April',      8, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-04-15', 4000000,  'Car Loan Apr',    11,'wallet', 1, 'cicilan', 1, 'cicilan_payment'),
+  (1, '2026-04-10', 1200000,  'Utilities Apr',   6, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-04-14', 1250000,  'Groceries Apr',   3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-04-22',  780000,  'Shopping Apr',    10,'wallet', 1, NULL, NULL, 'expense');
 
 -- May 2026
-INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id) VALUES
-  (1, '2026-05-25', 15000000, 'Salary May',      1, NULL, NULL, 'wallet', 1),
-  (1, '2026-05-05', 3000000,  'Rent May',        8, 'wallet', 1, NULL, NULL),
-  (1, '2026-05-15', 4000000,  'Car Loan May',    11,'wallet', 1, 'cicilan', 1),
-  (1, '2026-05-10', 1200000,  'Utilities May',   6, 'wallet', 1, NULL, NULL),
-  (1, '2026-05-12', 1320000,  'Groceries May',   3, 'wallet', 1, NULL, NULL),
-  (1, '2026-05-18',  540000,  'Dining May',      5, 'wallet', 1, NULL, NULL),
-  (1, '2026-05-20',  900000,  'Healthcare May',  9, 'wallet', 1, NULL, NULL),
-  (1, '2026-05-08', 2000000,  'Buy stocks',      2, 'wallet', 1, 'portfolio', 1);
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
+  (1, '2026-05-25', 15000000, 'Salary May',      1, NULL, NULL, 'wallet', 1, 'income'),
+  (1, '2026-05-05', 3000000,  'Rent May',        8, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-05-15', 4000000,  'Car Loan May',    11,'wallet', 1, 'cicilan', 1, 'cicilan_payment'),
+  (1, '2026-05-10', 1200000,  'Utilities May',   6, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-05-12', 1320000,  'Groceries May',   3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-05-18',  540000,  'Dining May',      5, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-05-20',  900000,  'Healthcare May',  9, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-05-08', 2000000,  'Buy stocks',      2, 'wallet', 1, 'portfolio', 1, 'investment');
 
 -- ── Movements: current month (June 2026) — full detail ────────
-INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id) VALUES
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
   -- income
-  (1, '2026-06-20', 15000000, 'Salary June',         1, NULL, NULL, 'wallet', 1),
-  (1, '2026-06-08',  2500000, 'Freelance project',   2, NULL, NULL, 'wallet', 1),
+  (1, '2026-06-20', 15000000, 'Salary June',         1, NULL, NULL, 'wallet', 1, 'income'),
+  (1, '2026-06-08',  2500000, 'Freelance project',   2, NULL, NULL, 'wallet', 1, 'income'),
   -- fixed
-  (1, '2026-06-05', 3000000,  'Rent June',           8, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-10', 1200000,  'Electricity & water', 6, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-15', 4000000,  'Car Loan June',       11,'wallet', 1, 'cicilan', 1),
+  (1, '2026-06-05', 3000000,  'Rent June',           8, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-10', 1200000,  'Electricity & water', 6, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-15', 4000000,  'Car Loan June',       11,'wallet', 1, 'cicilan', 1, 'cicilan_payment'),
   -- variable expenses
-  (1, '2026-06-02',  450000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-09',  520000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-16',  610000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-04',  150000,  'Fuel',                4, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-11',   85000,  'Ride share',          4, 'wallet', 2, NULL, NULL),
-  (1, '2026-06-07',  220000,  'Dinner out',          5, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-14',  180000,  'Coffee & lunch',      5, 'wallet', 3, NULL, NULL),
-  (1, '2026-06-13',  320000,  'Shopping',            10,'wallet', 1, NULL, NULL),
-  (1, '2026-06-17',  600000,  'Pharmacy',            9, 'wallet', 1, NULL, NULL),
-  (1, '2026-06-21',  149000,  'Streaming',           7, 'credit_card', 1, NULL, NULL),  -- CC charge
-  (1, '2026-06-18', 1000000,  'CC payment',          7, 'wallet', 1, 'credit_card', 1),  -- pay down CC
+  (1, '2026-06-02',  450000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-09',  520000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-16',  610000,  'Weekly groceries',    3, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-04',  150000,  'Fuel',                4, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-11',   85000,  'Ride share',          4, 'wallet', 2, NULL, NULL, 'expense'),
+  (1, '2026-06-07',  220000,  'Dinner out',          5, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-14',  180000,  'Coffee & lunch',      5, 'wallet', 3, NULL, NULL, 'expense'),
+  (1, '2026-06-13',  320000,  'Shopping',            10,'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-17',  600000,  'Pharmacy',            9, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-21',  149000,  'Streaming',           7, 'credit_card', 1, NULL, NULL, 'expense'),  -- CC charge
+  (1, '2026-06-18', 1000000,  'CC payment',          7, 'wallet', 1, 'credit_card', 1, 'card_payment'),  -- pay down CC
   -- transfers & investments
-  (1, '2026-06-06',  500000,  'Top-up GoPay',        NULL, 'wallet', 1, 'wallet', 2),
-  (1, '2026-06-19', 2000000,  'Buy stocks',          2, 'wallet', 1, 'portfolio', 1);
+  (1, '2026-06-06',  500000,  'Top-up GoPay',        NULL, 'wallet', 1, 'wallet', 2, 'transfer'),
+  (1, '2026-06-19', 2000000,  'Buy stocks',          2, 'wallet', 1, 'portfolio', 1, 'investment');

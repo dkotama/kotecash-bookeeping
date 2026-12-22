@@ -6,6 +6,7 @@ import {
   accountBalance,
   portfolioValue,
   pnl,
+  type CategoryInfo,
   type Movement,
   type Snapshot,
   type Earmark,
@@ -84,7 +85,7 @@ app.get("/dashboard", async (c: AppContext) => {
     }
   } catch (e) { /* sweep is best-effort; never block the dashboard */ }
 
-  const [wallets, cc, deposits, portfolios, cicilan, mvRes, snapRes, earmarks] = await Promise.all([
+  const [wallets, cc, deposits, portfolios, cicilan, mvRes, snapRes, earmarks, catsRes] = await Promise.all([
     c.env.DB.prepare("SELECT id, initial_balance FROM wallets WHERE user_id = ?").bind(uid)
       .all<{ id: number; initial_balance: number }>(),
     c.env.DB.prepare("SELECT id, balance FROM credit_cards WHERE user_id = ?").bind(uid)
@@ -95,13 +96,15 @@ app.get("/dashboard", async (c: AppContext) => {
     c.env.DB.prepare("SELECT id, total_utang, monthly_payment FROM cicilan WHERE user_id = ? AND status = 'active'")
       .bind(uid).all<{ id: number; total_utang: number; monthly_payment: number }>(),
     c.env.DB.prepare(
-      "SELECT src_kind, src_id, dst_kind, dst_id, amount, date, category_id FROM movements WHERE user_id = ?"
+      "SELECT src_kind, src_id, dst_kind, dst_id, amount, date, category_id, kind, status FROM movements WHERE user_id = ?"
     ).bind(uid).all<Movement>(),
     c.env.DB.prepare(
       "SELECT entity_kind, entity_id, amount, recorded_at FROM balance_history WHERE user_id = ? AND entity_kind='portfolio'"
     ).bind(uid).all<Snapshot>(),
     c.env.DB.prepare("SELECT source_type, source_id, goal_id, amount FROM earmarks WHERE user_id = ?")
       .bind(uid).all<Earmark>(),
+    c.env.DB.prepare("SELECT id, name, type FROM categories WHERE user_id = ?")
+      .bind(uid).all<CategoryInfo>(),
   ]);
 
   const mv = mvRes.results;
@@ -129,7 +132,7 @@ app.get("/dashboard", async (c: AppContext) => {
     .reduce((s, e) => s + e.amount, 0);
   const totalFree = totalLiquid - walletEarmarked;
 
-  const { income, expense } = pnl(mv, month);
+  const { income, expense } = pnl(mv, month, catsRes.results);
   const sisa = income - expense;
   const sr = savingsRate(income, expense);
   const dti = dtiRatio(income, totalMonthlyDebt);

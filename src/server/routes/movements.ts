@@ -1,13 +1,32 @@
 import { Hono } from "hono";
 import type { AppContext, Bindings, Variables } from "../types";
+import {
+  parseAmount,
+  classifyMovement,
+  effectiveKind,
+  movementLabel,
+  MOVEMENT_KINDS,
+  type MovementKind,
+} from "../formulas";
+import { notFound, resolveMovementKind } from "../helpers";
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
-function validEndpoints(body: any): string | null {
-  // returns error string or null; validates a single movement payload
-  if (!body.amount || body.amount <= 0) return "Amount must be positive";
-  if (!body.date) return "Date required";
-  if (!body.src_kind && !body.dst_kind) return "At least one of src/dst required";
+type ValidationError = { error: string; code: string; field: string };
+
+function validateMovementPayload(body: any): ValidationError | null {
+  const amt = parseAmount(body?.amount, "amount");
+  if (!amt.ok) return { error: amt.error, code: amt.code, field: amt.field };
+  if (!body?.date) {
+    return { error: "Tanggal wajib diisi.", code: "date_required", field: "date" };
+  }
+  if (!body?.src_kind && !body?.dst_kind) {
+    return {
+      error: "Minimal salah satu sumber atau tujuan harus diisi.",
+      code: "endpoints_required",
+      field: "src_kind",
+    };
+  }
   return null;
 }
 
@@ -17,66 +36,132 @@ app.get("/", async (c: AppContext) => {
   const category = c.req.query("category");
   const month = c.req.query("month");
   const q = c.req.query("q");
+  const kind = c.req.query("kind");
 
-  let sql = "SELECT * FROM movements WHERE user_id = ?";
+  let sql = `SELECT m.*, c.name AS category_name, c.type AS category_type
+             FROM movements m
+             LEFT JOIN categories c ON c.id = m.category_id AND c.user_id = m.user_id
+             WHERE m.user_id = ?`;
   const args: (string | number)[] = [uid];
   if (walletId) {
-    sql += " AND ((src_kind='wallet' AND src_id=?) OR (dst_kind='wallet' AND dst_id=?))";
+    sql += " AND ((m.src_kind='wallet' AND m.src_id=?) OR (m.dst_kind='wallet' AND m.dst_id=?))";
     args.push(Number(walletId), Number(walletId));
   }
   if (category && category !== "all") {
-    sql += " AND category_id=?";
+    sql += " AND m.category_id=?";
     args.push(Number(category));
   }
   if (month) {
-    sql += " AND date LIKE ?";
+    sql += " AND m.date LIKE ?";
     args.push(`${month}%`);
   }
   if (q) {
-    sql += " AND description LIKE ?";
+    sql += " AND m.description LIKE ?";
     args.push(`%${q}%`);
   }
-  sql += " ORDER BY date DESC, id DESC";
+  sql += " ORDER BY m.date DESC, m.id DESC";
 
-  const res = await c.env.DB.prepare(sql).bind(...args).all();
-  return c.json(res.results);
+  const res = await c.env.DB.prepare(sql).bind(...args).all<any>();
+  let out = res.results.map((m: any) => {
+    const resolvedKind: MovementKind = effectiveKind({
+      kind: m.kind,
+      src_kind: m.src_kind,
+      dst_kind: m.dst_kind,
+      category_type: m.category_type,
+    });
+    return {
+      ...m,
+      kind: resolvedKind,
+      status: m.status ?? "posted",
+      label: movementLabel(m.category_name, resolvedKind),
+    };
+  });
+  if (kind && kind !== "all" && (MOVEMENT_KINDS as readonly string[]).includes(kind)) {
+    out = out.filter((m: any) => m.kind === kind);
+  }
+  return c.json(out);
 });
 
 app.post("/", async (c: AppContext) => {
   const uid = c.get("userId");
   const body = await c.req.json();
-  const err = validEndpoints(body);
-  if (err) return c.json({ error: err }, 400);
+  const err = validateMovementPayload(body);
+  if (err) return c.json(err, 400);
+
+  const kind = await resolveMovementKind(
+    c.env.DB,
+    uid,
+    body.src_kind ?? null,
+    body.dst_kind ?? null,
+    body.category_id ?? null
+  );
+
   const res = await c.env.DB.prepare(
-    `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted')`
   )
-    .bind(uid, body.date, body.amount, body.description ?? null, body.category_id ?? null,
-          body.src_kind ?? null, body.src_id ?? null, body.dst_kind ?? null, body.dst_id ?? null)
+    .bind(
+      uid,
+      body.date,
+      body.amount,
+      body.description ?? null,
+      body.category_id ?? null,
+      body.src_kind ?? null,
+      body.src_id ?? null,
+      body.dst_kind ?? null,
+      body.dst_id ?? null,
+      kind
+    )
     .run();
-  return c.json({ id: res.meta.last_row_id }, 201);
+  return c.json({ id: res.meta.last_row_id, kind }, 201);
 });
 
 app.post("/batch", async (c: AppContext) => {
   const uid = c.get("userId");
   const { items } = await c.req.json();
-  if (!Array.isArray(items) || !items.length)
-    return c.json({ error: "items[] required" }, 400);
-  const stmts = items.map((b: any) => {
-    const err = validEndpoints(b);
-    if (err) throw new Error(err);
-    return c.env.DB.prepare(
-      `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(uid, b.date, b.amount, b.description ?? null, b.category_id ?? null,
-            b.src_kind ?? null, b.src_id ?? null, b.dst_kind ?? null, b.dst_id ?? null);
-  });
-  try {
-    await c.env.DB.batch(stmts);
-  } catch (e: any) {
-    return c.json({ error: e.message }, 400);
+  if (!Array.isArray(items) || !items.length) {
+    return c.json({ error: "items[] wajib diisi.", code: "items_required", field: "items" }, 400);
   }
+
+  for (let i = 0; i < items.length; i++) {
+    const err = validateMovementPayload(items[i]);
+    if (err) {
+      return c.json({ ...err, index: i }, 400);
+    }
+  }
+
+  const kinds: MovementKind[] = [];
+  for (const b of items) {
+    kinds.push(
+      await resolveMovementKind(
+        c.env.DB,
+        uid,
+        b.src_kind ?? null,
+        b.dst_kind ?? null,
+        b.category_id ?? null
+      )
+    );
+  }
+
+  const stmts = items.map((b: any, i: number) =>
+    c.env.DB.prepare(
+      `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted')`
+    ).bind(
+      uid,
+      b.date,
+      b.amount,
+      b.description ?? null,
+      b.category_id ?? null,
+      b.src_kind ?? null,
+      b.src_id ?? null,
+      b.dst_kind ?? null,
+      b.dst_id ?? null,
+      kinds[i]
+    )
+  );
+
+  await c.env.DB.batch(stmts);
   return c.json({ created: items.length }, 201);
 });
 
@@ -84,23 +169,47 @@ app.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
   const body = await c.req.json();
-  const err = validEndpoints(body);
-  if (err) return c.json({ error: err }, 400);
-  await c.env.DB.prepare(
-    `UPDATE movements SET date=?, amount=?, description=?, category_id=?, src_kind=?, src_id=?, dst_kind=?, dst_id=?
+  const err = validateMovementPayload(body);
+  if (err) return c.json(err, 400);
+
+  const kind = await resolveMovementKind(
+    c.env.DB,
+    uid,
+    body.src_kind ?? null,
+    body.dst_kind ?? null,
+    body.category_id ?? null
+  );
+
+  const res = await c.env.DB.prepare(
+    `UPDATE movements SET date=?, amount=?, description=?, category_id=?, src_kind=?, src_id=?, dst_kind=?, dst_id=?, kind=?
      WHERE id=? AND user_id=?`
   )
-    .bind(body.date, body.amount, body.description ?? null, body.category_id ?? null,
-          body.src_kind ?? null, body.src_id ?? null, body.dst_kind ?? null, body.dst_id ?? null,
-          id, uid)
+    .bind(
+      body.date,
+      body.amount,
+      body.description ?? null,
+      body.category_id ?? null,
+      body.src_kind ?? null,
+      body.src_id ?? null,
+      body.dst_kind ?? null,
+      body.dst_id ?? null,
+      kind,
+      id,
+      uid
+    )
     .run();
-  return c.json({ success: true });
+
+  if (res.meta?.changes === 0) return notFound(c);
+  return c.json({ success: true, kind });
 });
 
 app.delete("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
-  await c.env.DB.prepare("DELETE FROM movements WHERE id=? AND user_id=?").bind(id, uid).run();
+  const res = await c.env.DB.prepare("DELETE FROM movements WHERE id=? AND user_id=?")
+    .bind(id, uid)
+    .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 

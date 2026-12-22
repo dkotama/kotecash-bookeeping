@@ -1,14 +1,17 @@
 import { Hono } from "hono";
 import type { AppContext, Bindings, Variables } from "../types";
-import { amortizationSchedule, accountBalance, type Movement } from "../formulas";
+import { amortizationSchedule, accountBalance, parseAmount, type Movement } from "../formulas";
+import { notFound, resolveMovementKind } from "../helpers";
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
 async function enrich(c: AppContext, uid: number, row: any) {
   const mv = await c.env.DB.prepare(
-    "SELECT src_kind, src_id, dst_kind, dst_id, amount, date FROM movements WHERE user_id=?"
-  ).bind(uid).all<Movement>();
-  const sisa = accountBalance('cicilan', row.id, row.total_utang, mv.results);
+    "SELECT src_kind, src_id, dst_kind, dst_id, amount, date, status FROM movements WHERE user_id=?"
+  )
+    .bind(uid)
+    .all<Movement>();
+  const sisa = accountBalance("cicilan", row.id, row.total_utang, mv.results);
   const monthsLeft = row.monthly_payment > 0 ? Math.ceil(sisa / row.monthly_payment) : 0;
   const pctPaid = row.total_utang > 0 ? (row.total_utang - sisa) / row.total_utang : 0;
   return { ...row, sisa, monthsLeft, pctPaid };
@@ -34,7 +37,7 @@ app.get("/:id/schedule", async (c: AppContext) => {
   )
     .bind(id, uid)
     .first<any>();
-  if (!row) return c.json({ error: "Not found" }, 404);
+  if (!row) return notFound(c);
   const e = await enrich(c, uid, row);
   return c.json(
     amortizationSchedule(e.sisa, row.bunga_persen, row.monthly_payment, e.monthsLeft)
@@ -44,8 +47,11 @@ app.get("/:id/schedule", async (c: AppContext) => {
 app.post("/", async (c: AppContext) => {
   const uid = c.get("userId");
   const body = await c.req.json();
-  if (!body.monthly_payment || body.monthly_payment <= 0)
-    return c.json({ error: "Positive monthly payment required" }, 400);
+  const totalAmt = parseAmount(body.total_utang, "total_utang");
+  if (!totalAmt.ok) return c.json({ error: totalAmt.error, code: totalAmt.code, field: totalAmt.field }, 400);
+  const monthlyAmt = parseAmount(body.monthly_payment, "monthly_payment");
+  if (!monthlyAmt.ok) return c.json({ error: monthlyAmt.error, code: monthlyAmt.code, field: monthlyAmt.field }, 400);
+
   const res = await c.env.DB.prepare(
     `INSERT INTO cicilan (user_id, name, total_utang, monthly_payment, tenor_bulan, bunga_persen, start_date, due_date, status, notes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -53,8 +59,8 @@ app.post("/", async (c: AppContext) => {
     .bind(
       uid,
       body.name,
-      body.total_utang,
-      body.monthly_payment,
+      totalAmt.value,
+      monthlyAmt.value,
       body.tenor_bulan ?? null,
       body.bunga_persen ?? 0,
       body.start_date,
@@ -70,38 +76,43 @@ app.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
   const body = await c.req.json();
-  await c.env.DB.prepare(
+  const totalAmt = parseAmount(body.total_utang, "total_utang");
+  if (!totalAmt.ok) return c.json({ error: totalAmt.error, code: totalAmt.code, field: totalAmt.field }, 400);
+  const monthlyAmt = parseAmount(body.monthly_payment, "monthly_payment");
+  if (!monthlyAmt.ok) return c.json({ error: monthlyAmt.error, code: monthlyAmt.code, field: monthlyAmt.field }, 400);
+
+  const res = await c.env.DB.prepare(
     "UPDATE cicilan SET name=?, total_utang=?, monthly_payment=?, bunga_persen=?, status=? WHERE id=? AND user_id=?"
   )
     .bind(
       body.name,
-      body.total_utang,
-      body.monthly_payment,
+      totalAmt.value,
+      monthlyAmt.value,
       body.bunga_persen ?? 0,
       body.status ?? "active",
       id,
       uid
     )
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 
 app.delete("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
-  const row = await enrich(
-    c,
-    uid,
-    await c.env.DB
-      .prepare("SELECT * FROM cicilan WHERE id=? AND user_id=?")
-      .bind(id, uid)
-      .first<any>()
-  );
-  if (row.sisa > 0)
-    return c.json({ error: "Cannot delete active cicilan" }, 400);
-  await c.env.DB.prepare("DELETE FROM cicilan WHERE id=? AND user_id=?")
+  const existing = await c.env.DB.prepare("SELECT * FROM cicilan WHERE id=? AND user_id=?")
+    .bind(id, uid)
+    .first<any>();
+  if (!existing) return notFound(c);
+  const row = await enrich(c, uid, existing);
+  if (row.sisa > 0) {
+    return c.json({ error: "Cicilan aktif dengan sisa utang tidak bisa dihapus.", code: "cicilan_active" }, 400);
+  }
+  const res = await c.env.DB.prepare("DELETE FROM cicilan WHERE id=? AND user_id=?")
     .bind(id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 
@@ -109,15 +120,19 @@ app.post("/:id/pay", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = Number(c.req.param("id"));
   const body = await c.req.json();
-  if (!body.amount || body.amount <= 0) return c.json({ error: "Amount must be positive" }, 400);
+  const amt = parseAmount(body.amount, "amount");
+  if (!amt.ok) return c.json({ error: amt.error, code: amt.code, field: amt.field }, 400);
+
   const srcKind = body.src_kind ?? "wallet";
   const srcId = body.src_id ?? body.wallet_id;
+  const kind = await resolveMovementKind(c.env.DB, uid, srcKind, "cicilan", body.category_id ?? null);
   const res = await c.env.DB.prepare(
-    `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'cicilan', ?)`
-  ).bind(uid, body.date, body.amount, body.description ?? null, body.category_id ?? null,
-         srcKind, srcId, id).run();
-  return c.json({ id: res.meta.last_row_id }, 201);
+    `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'cicilan', ?, ?, 'posted')`
+  )
+    .bind(uid, body.date, amt.value, body.description ?? null, body.category_id ?? null, srcKind, srcId, id, kind)
+    .run();
+  return c.json({ id: res.meta.last_row_id, kind }, 201);
 });
 
 export default app;

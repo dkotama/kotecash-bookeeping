@@ -210,6 +210,9 @@ html:not(.sidebar-collapsed) .icon-open {
 @media (max-width: 768px) {
   #main-content {
     margin-left: 0 !important;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
   }
   /* Allow dense horizontal rows to wrap instead of overflowing */
   .card-row {
@@ -250,8 +253,14 @@ html:not(.sidebar-collapsed) .icon-open {
   .modal-content { border-radius: 16px 16px 0 0; }
 }
 
-/* ledger row relative for dropdown */
+/* ledger row relative for dropdown and responsive desktop/mobile toggle */
 .ledger-row { position: relative; }
+.ledger-desktop { display: none; }
+.ledger-mobile { display: flex; }
+@media (min-width: 768px) {
+  .ledger-desktop { display: flex; }
+  .ledger-mobile { display: none; }
+}
 
 /* rounded-custom helper */
 .rounded-custom { border-radius: var(--radius); }

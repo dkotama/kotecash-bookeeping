@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { AppContext, Bindings, Variables } from "../types";
-import { budgetStatus } from "../formulas";
+import { currentMonth } from "../types";
+import { budgetStatus, parseAmount } from "../formulas";
+import { notFound } from "../helpers";
 
 // ---- Categories ----
 export const categories = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -30,11 +32,12 @@ categories.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
   const body = await c.req.json();
-  await c.env.DB.prepare(
+  const res = await c.env.DB.prepare(
     "UPDATE categories SET name=?, type=?, is_debt_service=? WHERE id=? AND user_id=?"
   )
     .bind(body.name, body.type, body.is_debt_service ? 1 : 0, id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 
@@ -51,15 +54,15 @@ categories.delete("/:id", async (c: AppContext) => {
   )
     .bind(uid, id)
     .run();
-  await c.env.DB.prepare("DELETE FROM categories WHERE id=? AND user_id=?")
+  const res = await c.env.DB.prepare("DELETE FROM categories WHERE id=? AND user_id=?")
     .bind(id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true, uncategorized: count?.n ?? 0 });
 });
 
 // ---- Budgets ----
 export const budgets = new Hono<{ Bindings: Bindings; Variables: Variables }>();
-import { currentMonth } from "../types";
 
 budgets.get("/", async (c: AppContext) => {
   const uid = c.get("userId");
@@ -75,7 +78,7 @@ budgets.get("/", async (c: AppContext) => {
 
   const actuals = await c.env.DB.prepare(
     `SELECT category_id, SUM(amount) as spent FROM movements
-     WHERE user_id=? AND date BETWEEN ? AND ? AND dst_kind IS NULL
+     WHERE user_id=? AND date BETWEEN ? AND ? AND dst_kind IS NULL AND status='posted'
      GROUP BY category_id`
   )
     .bind(uid, `${month}-01`, `${month}-31`)
@@ -98,13 +101,16 @@ budgets.get("/", async (c: AppContext) => {
 budgets.post("/", async (c: AppContext) => {
   const uid = c.get("userId");
   const body = await c.req.json();
+  const amt = parseAmount(body.budget_amount, "budget_amount");
+  if (!amt.ok) return c.json({ error: amt.error, code: amt.code, field: amt.field }, 400);
+
   const month = body.month || currentMonth();
   const res = await c.env.DB.prepare(
     `INSERT INTO budgets (user_id, category_id, budget_amount, month)
      VALUES (?, ?, ?, ?)
      ON CONFLICT(user_id, category_id, month) DO UPDATE SET budget_amount=excluded.budget_amount`
   )
-    .bind(uid, body.category_id, body.budget_amount, month)
+    .bind(uid, body.category_id, amt.value, month)
     .run();
   return c.json({ id: res.meta.last_row_id }, 201);
 });
@@ -113,20 +119,25 @@ budgets.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
   const body = await c.req.json();
-  await c.env.DB.prepare(
+  const amt = parseAmount(body.budget_amount, "budget_amount");
+  if (!amt.ok) return c.json({ error: amt.error, code: amt.code, field: amt.field }, 400);
+
+  const res = await c.env.DB.prepare(
     "UPDATE budgets SET budget_amount=? WHERE id=? AND user_id=?"
   )
-    .bind(body.budget_amount, id, uid)
+    .bind(amt.value, id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 
 budgets.delete("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
-  await c.env.DB.prepare("DELETE FROM budgets WHERE id=? AND user_id=?")
+  const res = await c.env.DB.prepare("DELETE FROM budgets WHERE id=? AND user_id=?")
     .bind(id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });
 
@@ -136,8 +147,9 @@ export const earmarks = new Hono<{ Bindings: Bindings; Variables: Variables }>()
 earmarks.delete("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
-  await c.env.DB.prepare("DELETE FROM earmarks WHERE id=? AND user_id=?")
+  const res = await c.env.DB.prepare("DELETE FROM earmarks WHERE id=? AND user_id=?")
     .bind(id, uid)
     .run();
+  if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });
 });

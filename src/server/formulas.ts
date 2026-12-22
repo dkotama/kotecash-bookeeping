@@ -21,7 +21,146 @@ export interface ScenarioResult {
   newDTI: number;
 }
 
+export const MOVEMENT_KINDS = [
+  "income",
+  "expense",
+  "transfer",
+  "adjustment",
+  "interest",
+  "pair",
+  "passthrough",
+  "debt",
+  "card_payment",
+  "cicilan_payment",
+  "investment",
+  "uncategorized",
+] as const;
+
+export type MovementKind = (typeof MOVEMENT_KINDS)[number];
+
+export const KIND_META: Record<MovementKind, { label: string; icon: string }> = {
+  income: { label: "Pemasukan", icon: "arrow-down-left" },
+  expense: { label: "Pengeluaran", icon: "shopping-cart" },
+  transfer: { label: "Transfer", icon: "arrow-left-right" },
+  adjustment: { label: "Penyesuaian saldo", icon: "scale" },
+  interest: { label: "Bunga bank", icon: "percent" },
+  pair: { label: "Reimburse atau Langganan", icon: "repeat-2" },
+  passthrough: { label: "Titipan", icon: "hand-coins" },
+  debt: { label: "Utang atau Piutang", icon: "handshake" },
+  card_payment: { label: "Bayar kartu kredit", icon: "credit-card" },
+  cicilan_payment: { label: "Bayar cicilan", icon: "landmark" },
+  investment: { label: "Investasi", icon: "piggy-bank" },
+  uncategorized: { label: "? Belum jelas", icon: "circle-help" },
+};
+
+export type AmountErrorCode =
+  | "amount_required"
+  | "amount_not_number"
+  | "amount_not_integer"
+  | "amount_not_positive";
+
+export type ParseAmountResult =
+  | { ok: true; value: number }
+  | { ok: false; error: string; code: AmountErrorCode; field: string };
+
+/**
+ * Validates that an input is a positive safe integer JSON number (IDR rupiah).
+ */
+export function parseAmount(value: unknown, field = "amount"): ParseAmountResult {
+  if (value === undefined || value === null) {
+    return {
+      ok: false,
+      error: "Jumlah wajib diisi.",
+      code: "amount_required",
+      field,
+    };
+  }
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return {
+      ok: false,
+      error: "Jumlah harus angka bulat rupiah, bukan teks. Contoh: 45000",
+      code: "amount_not_number",
+      field,
+    };
+  }
+  if (!Number.isSafeInteger(value)) {
+    return {
+      ok: false,
+      error: "Jumlah harus angka bulat rupiah tanpa desimal. Contoh: 45000",
+      code: "amount_not_integer",
+      field,
+    };
+  }
+  if (value <= 0) {
+    return {
+      ok: false,
+      error: "Jumlah harus lebih besar dari 0.",
+      code: "amount_not_positive",
+      field,
+    };
+  }
+  return { ok: true, value };
+}
+
+export interface ClassifyInput {
+  src_kind: string | null | undefined;
+  dst_kind: string | null | undefined;
+  category_type?: string | null;
+}
+
+/**
+ * Classifies a movement into its Phase 1 kind from structure first, then category type for outside flows.
+ */
+export function classifyMovement(input: ClassifyInput): MovementKind {
+  const src = input.src_kind ?? null;
+  const dst = input.dst_kind ?? null;
+  const catType = input.category_type ?? null;
+
+  if (src === "wallet" && dst === "wallet") return "transfer";
+  if (src === "wallet" && dst === "credit_card") return "card_payment";
+  if (src === "wallet" && dst === "cicilan") return "cicilan_payment";
+  if (
+    (src === "wallet" && (dst === "deposit" || dst === "portfolio")) ||
+    ((src === "deposit" || src === "portfolio") && dst === "wallet")
+  ) {
+    return "investment";
+  }
+
+  if (src === null && catType === "income") return "income";
+  if (dst === null && (src === "wallet" || src === "credit_card") && catType === "expense") {
+    return "expense";
+  }
+
+  return "uncategorized";
+}
+
+export function effectiveKind(m: {
+  kind?: string | null;
+  src_kind: string | null;
+  dst_kind: string | null;
+  category_type?: string | null;
+}): MovementKind {
+  if (m.kind && m.kind in KIND_META && m.kind !== "uncategorized") {
+    return m.kind as MovementKind;
+  }
+  return classifyMovement({
+    src_kind: m.src_kind,
+    dst_kind: m.dst_kind,
+    category_type: m.category_type,
+  });
+}
+
+export function movementLabel(
+  categoryName: string | null | undefined,
+  kind: MovementKind | string | null | undefined
+): string {
+  if (categoryName) return categoryName;
+  const k = (kind && kind in KIND_META ? kind : "uncategorized") as MovementKind;
+  return KIND_META[k].label;
+}
+
 export interface Movement {
+  id?: number;
   src_kind: string | null;
   src_id: number | null;
   dst_kind: string | null;
@@ -29,6 +168,8 @@ export interface Movement {
   amount: number;
   date: string;
   category_id?: number | null;
+  kind?: MovementKind | string;
+  status?: string;
 }
 
 export interface Snapshot {
@@ -185,6 +326,7 @@ export function accountBalance(
   const isLiability = LIABILITY_KINDS.has(kind);
   let bal = base;
   for (const m of movements) {
+    if (m.status === "pending") continue;
     if (m.src_kind === kind && m.src_id === id) bal += isLiability ? m.amount : -m.amount;
     if (m.dst_kind === kind && m.dst_id === id) bal += isLiability ? -m.amount : m.amount;
   }
@@ -206,23 +348,245 @@ export function portfolioValue(
   const latest = ours[0];
   const cutoff = latest.recorded_at.slice(0, 10);
   const outflows = movements
-    .filter((m) => m.src_kind === 'portfolio' && m.src_id === portfolioId && m.date > cutoff)
+    .filter((m) => m.status !== "pending" && m.src_kind === 'portfolio' && m.src_id === portfolioId && m.date > cutoff)
     .reduce((s, m) => s + m.amount, 0);
   return latest.amount - outflows;
 }
 
 /**
  * Income/expense for a 'YYYY-MM' from a movement set.
- * income  = Σ(src IS NULL) this month  (outside → account)
- * expense = Σ(dst IS NULL) this month  (account → outside; debt payments have real dst)
+ * When categories are provided (or movements carry kind), uses the same kind rule as statsByKind:
+ * income = kind 'income' | 'interest', expense = kind 'expense' (uncategorized excluded).
+ * Falls back to src_kind/dst_kind only for legacy unit-test inputs without kind or categories.
  */
-export function pnl(movements: Movement[], month: string) {
+export function pnl(movements: Movement[], month: string, categories?: CategoryInfo[]) {
+  if (categories) {
+    const s = statsByKind(movements, categories, month);
+    return { income: s.income, expense: s.expense };
+  }
   let income = 0;
   let expense = 0;
   for (const m of movements) {
+    if (m.status === "pending") continue;
     if (!m.date.startsWith(month)) continue;
-    if (m.src_kind === null) income += m.amount;
-    if (m.dst_kind === null) expense += m.amount;
+    if (m.kind && m.kind in KIND_META) {
+      if (m.kind === "income" || m.kind === "interest") income += m.amount;
+      else if (m.kind === "expense") expense += m.amount;
+    } else {
+      if (m.src_kind === null) income += m.amount;
+      if (m.dst_kind === null) expense += m.amount;
+    }
   }
   return { income, expense };
+}
+
+export interface CategoryInfo {
+  id: number;
+  name: string;
+  type: string;
+}
+
+export interface KindStatLine {
+  kind: MovementKind;
+  label: string;
+  icon: string;
+  count: number;
+  total: number;
+}
+
+export interface ExpenseByCategoryLine {
+  category_id: number | null;
+  category_name: string;
+  count: number;
+  total: number;
+}
+
+export interface StatsByKindResult {
+  period: string;
+  byKind: KindStatLine[];
+  income: number;
+  expense: number;
+  uncategorized: { count: number; total: number };
+  expenseByCategory: ExpenseByCategoryLine[];
+}
+
+function resolveKind(m: Movement, catMap: Map<number, CategoryInfo>): MovementKind {
+  const catType = m.category_id != null ? catMap.get(m.category_id)?.type ?? null : null;
+  return effectiveKind({
+    kind: m.kind,
+    src_kind: m.src_kind,
+    dst_kind: m.dst_kind,
+    category_type: catType,
+  });
+}
+
+/**
+ * Aggregates posted movements by kind and expense category for a month ('YYYY-MM') or 'all'.
+ */
+export function statsByKind(
+  movements: Movement[],
+  categories: CategoryInfo[],
+  period: string
+): StatsByKindResult {
+  const catMap = new Map<number, CategoryInfo>();
+  for (const c of categories) catMap.set(c.id, c);
+
+  const kindMap = new Map<MovementKind, { count: number; total: number }>();
+  const expCatMap = new Map<number | null, { category_name: string; count: number; total: number }>();
+
+  let income = 0;
+  let expense = 0;
+  let uncatCount = 0;
+  let uncatTotal = 0;
+
+  for (const m of movements) {
+    if (m.status === "pending") continue;
+    if (period !== "all" && !m.date.startsWith(period)) continue;
+
+    const kind = resolveKind(m, catMap);
+    const prev = kindMap.get(kind) ?? { count: 0, total: 0 };
+    prev.count += 1;
+    prev.total += m.amount;
+    kindMap.set(kind, prev);
+
+    if (kind === "income" || kind === "interest") {
+      income += m.amount;
+    } else if (kind === "expense") {
+      expense += m.amount;
+      const cid = m.category_id ?? null;
+      const cname = cid !== null ? catMap.get(cid)?.name ?? "Lainnya" : "Lainnya";
+      const prevCat = expCatMap.get(cid) ?? { category_name: cname, count: 0, total: 0 };
+      prevCat.count += 1;
+      prevCat.total += m.amount;
+      expCatMap.set(cid, prevCat);
+    } else if (kind === "uncategorized") {
+      uncatCount += 1;
+      uncatTotal += m.amount;
+    }
+  }
+
+  const byKind: KindStatLine[] = [];
+  for (const k of MOVEMENT_KINDS) {
+    const entry = kindMap.get(k);
+    if (!entry) continue;
+    byKind.push({
+      kind: k,
+      label: KIND_META[k].label,
+      icon: KIND_META[k].icon,
+      count: entry.count,
+      total: entry.total,
+    });
+  }
+
+  const expenseByCategory: ExpenseByCategoryLine[] = Array.from(expCatMap.entries())
+    .map(([category_id, v]) => ({ category_id, ...v }))
+    .sort((a, b) => b.total - a.total);
+
+  return {
+    period,
+    byKind,
+    income,
+    expense,
+    uncategorized: { count: uncatCount, total: uncatTotal },
+    expenseByCategory,
+  };
+}
+
+export interface WalletBase {
+  id: number;
+  initial_balance: number;
+}
+
+export interface CashFlowTerm {
+  kind: MovementKind;
+  label: string;
+  inflow: number;
+  outflow: number;
+  net: number;
+}
+
+export interface CashFlowProofResult {
+  startBalance: number;
+  endBalance: number;
+  actualChange: number;
+  explainedChange: number;
+  difference: number;
+  balanced: boolean;
+  terms: CashFlowTerm[];
+}
+
+/**
+ * Computes the wallet cash-flow proof for a month ('YYYY-MM') or 'all'.
+ * Sum of all wallet-touching terms by kind must equal endBalance - startBalance (difference = 0).
+ */
+export function cashFlowProof(
+  wallets: WalletBase[],
+  movements: Movement[],
+  period: string,
+  categories: CategoryInfo[] = []
+): CashFlowProofResult {
+  const catMap = new Map<number, CategoryInfo>();
+  for (const c of categories) catMap.set(c.id, c);
+
+  const walletIds = new Set(wallets.map((w) => w.id));
+  const posted = movements.filter((m) => m.status !== "pending");
+
+  const startMovements =
+    period === "all" ? [] : posted.filter((m) => m.date < `${period}-01`);
+  const endMovements =
+    period === "all" ? posted : posted.filter((m) => m.date <= `${period}-31`);
+  const periodMovements =
+    period === "all" ? posted : posted.filter((m) => m.date.startsWith(period));
+
+  const startBalance = wallets.reduce(
+    (s, w) => s + accountBalance("wallet", w.id, w.initial_balance, startMovements),
+    0
+  );
+  const endBalance = wallets.reduce(
+    (s, w) => s + accountBalance("wallet", w.id, w.initial_balance, endMovements),
+    0
+  );
+
+  const termMap = new Map<MovementKind, { inflow: number; outflow: number; net: number }>();
+
+  for (const m of periodMovements) {
+    const inW = m.dst_kind === "wallet" && m.dst_id !== null && walletIds.has(m.dst_id) ? m.amount : 0;
+    const outW = m.src_kind === "wallet" && m.src_id !== null && walletIds.has(m.src_id) ? m.amount : 0;
+    if (inW === 0 && outW === 0) continue;
+
+    const kind = resolveKind(m, catMap);
+    const prev = termMap.get(kind) ?? { inflow: 0, outflow: 0, net: 0 };
+    prev.inflow += inW;
+    prev.outflow += outW;
+    prev.net += inW - outW;
+    termMap.set(kind, prev);
+  }
+
+  const terms: CashFlowTerm[] = [];
+  let explainedChange = 0;
+  for (const k of MOVEMENT_KINDS) {
+    const entry = termMap.get(k);
+    if (!entry) continue;
+    explainedChange += entry.net;
+    terms.push({
+      kind: k,
+      label: KIND_META[k].label,
+      inflow: entry.inflow,
+      outflow: entry.outflow,
+      net: entry.net,
+    });
+  }
+
+  const actualChange = endBalance - startBalance;
+  const difference = actualChange - explainedChange;
+
+  return {
+    startBalance,
+    endBalance,
+    actualChange,
+    explainedChange,
+    difference,
+    balanced: difference === 0,
+    terms,
+  };
 }

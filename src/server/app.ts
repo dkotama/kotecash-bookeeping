@@ -58,7 +58,7 @@ app.post("/api/auth/login", async (c) => {
       setCookie(c, "session", user.id.toString(), {
         path: "/",
         httpOnly: true,
-        secure: true,
+        secure: c.req.header("x-forwarded-proto") === "https",
         maxAge: 60 * 60 * 24 * 7,
         sameSite: "Lax",
       });

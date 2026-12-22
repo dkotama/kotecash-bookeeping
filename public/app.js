@@ -18,6 +18,9 @@ var M = {
 var WMAP = {}, DMAP = {}, PMAP = {}, GMAP = {}, CATMAP = {};
 var charts = {};
 var currentPage = "dashboard";
+var dashPeriod = "this_month";
+var statsRange = "6";
+var statsMonth = "this_month";
 
 // ── fetch wrapper (cookie auth) ──────────────────────────────────
 async function api(path, opts) {
@@ -95,7 +98,7 @@ async function loadAll() {
     api("/api/categories"), api("/api/wallets"), api("/api/credit-cards"),
     api("/api/deposits"), api("/api/portfolios"), api("/api/cicilan"),
     api("/api/goals"), api("/api/budgets"), api("/api/transactions"),
-    api("/api/dashboard"), api("/api/net-worth"), api("/api/recurring"),
+    api("/api/dashboard?period=" + dashPeriod), api("/api/net-worth"), api("/api/recurring"),
   ]);
   var cats = data[0], wallets = data[1], ccs = data[2], deps = data[3],
     ports = data[4], cics = data[5], goals = data[6], buds = data[7],
@@ -157,6 +160,7 @@ async function loadAll() {
 
   M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
   M.savingsRate = dash.savingsRate; M.dti = dash.dti;
+  M._dashPeriodLabel = dash.periodLabel || dash.period;
 
   M.networth = (nw.snapshots || []).map(function (s) {
     return { month: s.month, assets: s.assets, liabilities: s.liabilities };
@@ -285,6 +289,30 @@ async function reload(toPage) {
   navigate(toPage || currentPage);
 }
 
+async function switchDashPeriod(period) {
+  dashPeriod = period;
+  var c = document.getElementById("pageContent");
+  if (!c) return;
+  c.innerHTML = '<p style="color:var(--c-sub);padding:20px;">Loading…</p>';
+  try {
+    var dash = await api("/api/dashboard?period=" + period);
+    M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
+    M.savingsRate = dash.savingsRate; M.dti = dash.dti;
+    M._dashPeriodLabel = dash.periodLabel || period;
+  } catch (e) { return; }
+  navigate("dashboard", false);
+}
+
+function changeStatsRange(range) {
+  statsRange = range;
+  navigate("stats", false);
+}
+
+function changeStatsMonth(month) {
+  statsMonth = month;
+  navigate("stats", false);
+}
+
 async function toast(msg, isErr) {
   var d = document.createElement("div");
   d.textContent = msg;
@@ -299,6 +327,11 @@ async function toast(msg, isErr) {
    ================================================================= */
 
 function renderDashboard() {
+  if (M.income === 0 && M.expense === 0 && dashPeriod === "this_month") {
+    setTimeout(function () { switchDashPeriod("last_month"); }, 10);
+    return '<p style="color:var(--c-sub);padding:20px;">Loading snapshot…</p>';
+  }
+
   var health = healthBadge(M.savingsRate);
   var dtiTier = M.dti < 0.3
     ? ["Healthy", "text-c-success"]
@@ -316,7 +349,9 @@ function renderDashboard() {
     .reduce(function (s, e) { return s + e.amount; }, 0);
   var totalFree = totalLiquid - walletEarmarked;
 
-  var budgetRows = M.budgets.slice(0, 4).map(function (b) {
+  // Capped Budgets (max 3)
+  var budgetsCapped = M.budgets.slice(0, 3);
+  var budgetRows = budgetsCapped.map(function (b) {
     var pctUsed = b.budget > 0 ? b.actual / b.budget : 0;
     var st = budgetBadge(b.actual, b.budget);
     return (
@@ -332,49 +367,98 @@ function renderDashboard() {
 
   var empty = '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No data yet</span></div>';
 
-  var recurringRows = (M.recurring.filter(function (r) { return r.active; }).map(function (r) {
+  // Capped Recurring + Cicilan + CC (max 3 total)
+  var combinedUpcoming = [];
+  M.recurring.filter(function (r) { return r.active; }).forEach(function (r) {
     var freqLabel = { monthly: "Monthly", yearly: "Yearly", weekly: "Weekly", daily: "Daily" }[r.frequency] || r.frequency;
-    return '<div class="card-row"><i data-lucide="repeat" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + esc(r.description || "(no description)") + ' <span style="color:var(--c-sub);font-weight:400;">' + freqLabel.toLowerCase() + ' · ' + humanizeDate(r.next_run) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(r.amount) + "</span></div>";
-  }).join("")) || "";
+    combinedUpcoming.push({
+      date: r.next_run || "9999-12-31",
+      html: '<div class="card-row"><i data-lucide="repeat" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + esc(r.description || "(no description)") + ' <span style="color:var(--c-sub);font-weight:400;">' + freqLabel.toLowerCase() + ' · ' + humanizeDate(r.next_run) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(r.amount) + "</span></div>"
+    });
+  });
+  M.cicilan.filter(function (c) { return c.status === "active"; }).forEach(function (c) {
+    combinedUpcoming.push({
+      date: c.due || "9999-12-31",
+      html: '<div class="card-row"><i data-lucide="landmark" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due ' + humanizeDate(c.due) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(c.monthly) + "/mo</span></div>"
+    });
+  });
+  M.creditCards.forEach(function (c) {
+    var dueDayStr = String(c.dueDay).padStart(2, "0");
+    var now = new Date();
+    var nextDueDate = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + dueDayStr;
+    combinedUpcoming.push({
+      date: nextDueDate,
+      html: '<div class="card-row"><i data-lucide="credit-card" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due day ' + c.dueDay + '</span></span><span class="mono text-xs flex-shrink-0 ' + (c.balance > 0 ? "text-c-danger" : "") + '">Rp' + fmt(c.balance) + "</span></div>"
+    });
+  });
 
-  var cicilanRows = (M.cicilan.filter(function (c) { return c.status === "active"; }).map(function (c) {
-    return '<div class="card-row"><i data-lucide="landmark" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due ' + humanizeDate(c.due) + '</span></span><span class="mono text-xs flex-shrink-0">Rp' + fmt(c.monthly) + "/mo</span></div>";
-  }).join("")) || empty;
+  // sort soonest first
+  combinedUpcoming.sort(function (a, b) { return a.date.localeCompare(b.date); });
+  var upcomingRows = combinedUpcoming.slice(0, 3).map(function (x) { return x.html; }).join("") || empty;
 
-  var ccUpcoming = (M.creditCards.map(function (c) {
-    return '<div class="card-row"><i data-lucide="credit-card" class="w-3.5 h-3.5 flex-shrink-0" style="color:var(--c-sub);"></i><span class="text-xs font-medium flex-1" style="color:var(--c-ink);">' + c.name + ' <span style="color:var(--c-sub);font-weight:400;">due day ' + c.dueDay + '</span></span><span class="mono text-xs flex-shrink-0 ' + (c.balance > 0 ? "text-c-danger" : "") + '">Rp' + fmt(c.balance) + "</span></div>";
-  }).join("")) || empty;
-
-  var goalCards = (M.goals.length ? M.goals.map(function (g) {
+  // Capped Goals (max 3, sorted by progress % desc)
+  var goalsMapped = M.goals.map(function (g) {
     var prog = goalProgress(g.name);
     var pctD = g.target > 0 ? Math.min((prog / g.target * 100), 100) : 0;
+    return { g: g, prog: prog, pctD: pctD };
+  }).sort(function (a, b) { return b.pctD - a.pctD; });
+
+  var goalCards = (goalsMapped.length ? goalsMapped.slice(0, 3).map(function (x) {
+    var g = x.g, prog = x.prog, pctD = x.pctD;
     return '<div class="card p-3"><div class="flex items-center justify-between mb-1.5"><div class="flex items-center gap-1.5"><i data-lucide="' + (g.icon || "target") + '" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-xs font-medium">' + g.name + '</span></div><span class="mono text-xs font-bold ' + (pctD >= 100 ? "text-c-success" : "text-c-primary") + '">' + pctD.toFixed(0) + "%</span></div>" +
       '<div style="height:4px;border-radius:2px;margin-bottom:1px;background:var(--c-bg);"><div style="height:4px;border-radius:2px;width:' + pctD + "%;background:" + (pctD >= 100 ? "var(--c-success)" : "var(--c-focus)") + ';"></div></div>' +
       '<div class="text-[9px]" style="color:var(--c-sub);">Rp' + fmt(prog) + " / Rp" + fmt(g.target) + "</div></div>";
   }).join("") : '<div class="text-xs" style="color:var(--c-sub);">No goals yet</div>');
 
+  // period filter pills
+  var periods = [
+    { id: "this_month", label: "This Month" },
+    { id: "last_month", label: "Last Month" },
+    { id: "this_year", label: "This Year" },
+    { id: "last_year", label: "Last Year" },
+    { id: "all_time", label: "All Time" }
+  ];
+  var pillsHTML = '<div class="flex flex-wrap gap-1.5 my-3">' +
+    periods.map(function (p) {
+      var active = dashPeriod === p.id;
+      return '<button onclick="switchDashPeriod(\'' + p.id + '\')" class="px-3 py-1 text-xs font-semibold rounded-custom transition-all duration-150 ' +
+        (active ? 'bg-c-primary text-white' : 'text-c-sub bg-[rgba(53,88,114,0.04)] hover:bg-[rgba(53,88,114,0.08)]') + '">' + p.label + '</button>';
+    }).join("") +
+    "</div>";
+
+  var showBudgets = dashPeriod === "this_month" || dashPeriod === "last_month";
+  var periodInfoText = M._dashPeriodLabel ? "Showing " + M._dashPeriodLabel : "Your financial snapshot";
+  if (dashPeriod === "last_month" && M.income === 0 && M.expense === 0) {
+    // nothing in last month either, don't fallback further but don't show warning
+  } else if (dashPeriod === "last_month" && new Date().getMonth() !== new Date(M.recurring[0]?.next_run || new Date()).getMonth()) {
+    periodInfoText = "Showing Last Month — current month has no transactions yet";
+  }
+
   return (
-    '<h1 class="text-2xl font-bold" style="color:var(--c-primary);">Home</h1>' +
-    '<div class="mb-2"><p class="page-subtitle" style="margin-bottom:0;">Your financial snapshot</p></div>' +
+    '<div class="flex items-center justify-between"><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Dashboard</h1></div>' +
+    pillsHTML +
+    '<div class="mb-4"><p class="page-subtitle" style="margin-bottom:0;font-style:italic;">' + periodInfoText + '</p></div>' +
     '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">' +
-      '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Income</div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-success);">Rp' + fmt(M.income) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">this month</div></div>' +
-      '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Expense</div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-danger);">Rp' + fmt(M.expense) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + ' of income</div></div>' +
+      '<div onclick="navigate(\'ledger\', true)" style="cursor:pointer;" class="card p-4 min-w-0 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Income</span><i data-lucide="chevron-right" class="w-3.5 h-3.5" style="color:var(--c-sub);"></i></div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-success);">Rp' + fmt(M.income) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">click to view ledger</div></div>' +
+      '<div onclick="navigate(\'ledger\', true)" style="cursor:pointer;" class="card p-4 min-w-0 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Expense</span><i data-lucide="chevron-right" class="w-3.5 h-3.5" style="color:var(--c-sub);"></i></div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-danger);">Rp' + fmt(M.expense) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + ' of income</div></div>' +
       '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Sisa</div><div class="text-base sm:text-lg font-bold mono break-words ' + (M.net >= 0 ? "text-c-success" : "text-c-danger") + '">' + (M.net < 0 ? "−" : "") + "Rp" + fmt(Math.abs(M.net)) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">income − expense</div></div>' +
     "</div>" +
     '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">' +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="wallet" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Liquid</span></div><div class="text-lg font-bold mono ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalLiquid) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.wallets.length + ' wallets</div><div class="flex gap-2 mt-2 pt-2 text-[9px]" style="border-top:1px solid var(--c-border);"><div><span style="color:var(--c-sub);">Free </span><span class="mono font-medium ' + (totalFree >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalFree) + '</span></div><div><span style="color:var(--c-sub);">Earmarked </span><span class="mono font-medium" style="color:var(--c-focus);">Rp' + fmt(totalEarmarked) + "</span></div></div></div>" +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="credit-card" class="w-3.5 h-3.5" style="color:var(--c-danger);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">CC Debt</span></div><div class="text-lg font-bold mono" style="color:var(--c-danger);">Rp' + fmt(totalCC) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.creditCards.length + " cards</div></div>" +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="briefcase" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Assets</span></div><div class="text-lg font-bold mono" style="color:var(--c-ink);">Rp' + fmt(totalAssets) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">deposits + portfolios</div></div>' +
-      '<div class="card p-4"><div class="flex items-center gap-1.5 mb-2"><i data-lucide="line-chart" class="w-3.5 h-3.5" style="color:var(--c-primary);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Net Worth</span></div><div class="text-lg font-bold mono ' + (netWorth >= 0 ? "text-c-success" : "text-c-danger") + '">' + (netWorth < 0 ? "−" : "") + "Rp" + fmt(Math.abs(netWorth)) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + (netWorth >= 0 ? "positive" : "negative") + "</div></div>" +
+      '<div onclick="navigate(\'wallets\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="wallet" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Liquid</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalLiquid) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.wallets.length + ' wallets</div><div class="flex gap-2 mt-2 pt-2 text-[9px]" style="border-top:1px solid var(--c-border);"><div><span style="color:var(--c-sub);">Free </span><span class="mono font-medium ' + (totalFree >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalFree) + '</span></div><div><span style="color:var(--c-sub);">Earmarked </span><span class="mono font-medium" style="color:var(--c-focus);">Rp' + fmt(totalEarmarked) + "</span></div></div></div>" +
+      '<div onclick="navigate(\'creditcard\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="credit-card" class="w-3.5 h-3.5" style="color:var(--c-danger);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">CC Debt</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono" style="color:var(--c-danger);">Rp' + fmt(totalCC) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.creditCards.length + " cards</div></div>" +
+      '<div onclick="navigate(\'assets\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="briefcase" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Assets</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono" style="color:var(--c-ink);">Rp' + fmt(totalAssets) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">deposits + portfolios</div></div>' +
+      '<div onclick="navigate(\'networth\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="line-chart" class="w-3.5 h-3.5" style="color:var(--c-primary);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Net Worth</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono ' + (netWorth >= 0 ? "text-c-success" : "text-c-danger") + '">' + (netWorth < 0 ? "−" : "") + "Rp" + fmt(Math.abs(netWorth)) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + (netWorth >= 0 ? "positive" : "negative") + "</div></div>" +
     "</div>" +
     '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">' +
-      '<div class="card p-4 min-w-0"><div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Monthly Flow</span><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ' + health[1] + '"><i data-lucide="' + health[2] + '" class="w-3 h-3"></i> ' + health[0] + '</span></div><div class="text-xl font-bold mono" style="color:var(--c-ink);">' + pct(M.savingsRate) + '</div><div class="text-[11px] mt-1" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + " spent · Rp" + fmt(M.net) + " sisa · Rp" + fmt(totalEarmarked) + " earmarked</div></div>" +
-      '<div class="card p-4 min-w-0"><div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Debt-to-Income</span><span class="text-[10px] font-semibold flex-shrink-0 ' + dtiTier[1] + '">' + dtiTier[0] + '</span></div><div class="text-xl font-bold mono ' + dtiTier[1] + '">' + pct(M.dti) + '</div><div class="text-[11px] mt-1" style="color:var(--c-sub);">Rp' + fmt(M.cicilan.reduce(function (s, c) { return s + c.monthly; }, 0)) + "/mo debt payments</div></div>" +
+      '<div onclick="navigate(\'stats\', true)" style="cursor:pointer;" class="card p-4 min-w-0 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Monthly Flow</span><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold flex-shrink-0 ' + health[1] + '"><i data-lucide="' + health[2] + '" class="w-3 h-3"></i> ' + health[0] + '</span></div><div class="text-xl font-bold mono" style="color:var(--c-ink);">' + pct(M.savingsRate) + '</div><div class="text-[11px] mt-1" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + " spent · Rp" + fmt(M.net) + " sisa</div></div>" +
+      '<div onclick="navigate(\'cicilan\', true)" style="cursor:pointer;" class="card p-4 min-w-0 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-2 mb-2"><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Debt-to-Income</span><span class="text-[10px] font-semibold flex-shrink-0 ' + dtiTier[1] + '">' + dtiTier[0] + '</span></div><div class="text-xl font-bold mono ' + dtiTier[1] + '">' + pct(M.dti) + '</div><div class="text-[11px] mt-1" style="color:var(--c-sub);">Rp' + fmt(M.cicilan.reduce(function (s, c) { return s + c.monthly; }, 0)) + "/mo debt payments</div></div>" +
     "</div>" +
-    '<div class="section-title">Goals</div>' +
+    '<div class="flex items-center justify-between mb-2"><div class="section-title" style="margin:0;">Goals</div><a href="#" onclick="navigate(\'goals\', true); return false;" class="text-[11px] text-c-focus hover:underline font-semibold flex items-center gap-0.5">View all (' + M.goals.length + ') <i data-lucide="chevron-right" class="w-3 h-3"></i></a></div>' +
     '<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">' + goalCards + "</div>" +
-    '<div class="section-title">Budgets</div>' + (budgetRows || empty) +
-    '<div class="section-title mt-6">Recurring & Debt</div>' + recurringRows + cicilanRows + ccUpcoming
+    (showBudgets ?
+      '<div class="flex items-center justify-between mb-2"><div class="section-title" style="margin:0;">Budgets</div><a href="#" onclick="navigate(\'budgets\', true); return false;" class="text-[11px] text-c-focus hover:underline font-semibold flex items-center gap-0.5">View all (' + M.budgets.length + ') <i data-lucide="chevron-right" class="w-3 h-3"></i></a></div>' + budgetRows : ''
+    ) +
+    '<div class="flex items-center justify-between mb-2 mt-6"><div class="section-title" style="margin:0;">Recurring & Debt</div><a href="#" onclick="navigate(\'recurring\', true); return false;" class="text-[11px] text-c-focus hover:underline font-semibold flex items-center gap-0.5">View all <i data-lucide="chevron-right" class="w-3 h-3"></i></a></div>' + upcomingRows
   );
 }
 
@@ -442,21 +526,59 @@ function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function
 
 /* ── STATISTICS ── */
 function renderStats() {
+  var rangeOpts = [
+    { value: "6", label: "Last 6 Months" },
+    { value: "12", label: "Last 12 Months" },
+    { value: "this_year", label: "This Year" },
+    { value: "last_year", label: "Last Year" },
+    { value: "all_time", label: "All Time" }
+  ].map(function (o) { return '<option value="' + o.value + '"' + (statsRange === o.value ? " selected" : "") + ">" + o.label + "</option>"; }).join("");
+
+  var monthOpts = [
+    { value: "this_month", label: "This Month" },
+    { value: "last_month", label: "Last Month" },
+    { value: "all_time", label: "All Time" }
+  ].map(function (o) { return '<option value="' + o.value + '"' + (statsMonth === o.value ? " selected" : "") + ">" + o.label + "</option>"; }).join("");
+
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Statistics</h1>' +
     '<p class="page-subtitle">Income, expenses, and spending patterns over time</p>' +
     '<div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">' +
-      '<div class="card p-5"><div class="section-title">Income vs Expense (6 months)</div><div style="height:280px"><canvas id="chartIncomeExpense"></canvas></div></div>' +
-      '<div class="card p-5"><div class="section-title">Spending by Category</div><div style="height:280px"><canvas id="chartPie"></canvas></div></div>' +
-    "</div>" +
+      '<div class="card p-5"><div class="flex items-center justify-between mb-2"><div class="section-title" style="margin:0;">Income vs Expense</div><select class="select select-xs bg-white border-c-focus" onchange="changeStatsRange(this.value)">' + rangeOpts + '</select></div><div style="height:280px"><canvas id="chartIncomeExpense"></canvas></div></div>' +
+      '<div class="card p-5"><div class="flex items-center justify-between mb-2"><div class="section-title" style="margin:0;">Spending by Category</div><select class="select select-xs bg-white border-c-focus" onchange="changeStatsMonth(this.value)">' + monthOpts + '</select></div><div style="height:280px"><canvas id="chartPie"></canvas></div></div>' +
+    '</div>' +
     '<div class="card p-5"><div class="section-title">Monthly Net Flow</div><div style="height:220px"><canvas id="chartNetFlow"></canvas></div></div>';
 }
 function initStatsCharts() {
   var monthNames = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
   var now = new Date();
   var months = [];
-  for (var i = 5; i >= 0; i--) {
-    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    months.push({ key: d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"), label: monthNames[d.getMonth()] });
+  var limit = 6;
+  if (statsRange === "12") limit = 12;
+  else if (statsRange === "this_year") limit = now.getMonth() + 1;
+  else if (statsRange === "last_year") limit = 12;
+  else if (statsRange === "all_time") {
+    var uniqueMonths = {};
+    M.txns.forEach(function (t) { if (t.date) uniqueMonths[t.date.slice(0, 7)] = true; });
+    var sortedKeys = Object.keys(uniqueMonths).sort();
+    if (sortedKeys.length === 0) sortedKeys.push(now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0"));
+    limit = sortedKeys.length;
+  }
+
+  for (var i = limit - 1; i >= 0; i--) {
+    var d;
+    if (statsRange === "last_year") {
+      d = new Date(now.getFullYear() - 1, i, 1);
+    } else if (statsRange === "all_time") {
+      var k = sortedKeys[sortedKeys.length - 1 - i] || now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+      var p = k.split("-");
+      d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, 1);
+    } else {
+      d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    }
+    months.push({ key: d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"), label: monthNames[d.getMonth()] + (statsRange === "all_time" || statsRange === "12" ? " " + String(d.getFullYear()).slice(2) : "") });
+  }
+  if (statsRange === "all_time") {
+    months.reverse();
   }
 
   var incData = months.map(function (m) {
@@ -489,23 +611,44 @@ function initStatsCharts() {
   }
 
   var byCat = {};
-  var curMonth = months[months.length - 1].key;
-  M.txns.filter(function (t) { return t.type === "expense" && (t.date || "").startsWith(curMonth); }).forEach(function (t) {
+  var filterMonth = "";
+  if (statsMonth === "this_month") {
+    filterMonth = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  } else if (statsMonth === "last_month") {
+    var lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    filterMonth = lm.getFullYear() + "-" + String(lm.getMonth() + 1).padStart(2, "0");
+  }
+
+  M.txns.filter(function (t) {
+    if (t.type !== "expense") return false;
+    if (filterMonth && !(t.date || "").startsWith(filterMonth)) return false;
+    return true;
+  }).forEach(function (t) {
     byCat[t.cat || "Other"] = (byCat[t.cat || "Other"] || 0) + t.amount;
   });
-  if (Object.keys(byCat).length === 0) {
-    M.txns.filter(function (t) { return t.type === "expense"; }).forEach(function (t) {
-      byCat[t.cat || "Other"] = (byCat[t.cat || "Other"] || 0) + t.amount;
-    });
-  }
   var entries = Object.keys(byCat).map(function (k) { return { cat: k, amt: byCat[k] }; }).sort(function (a, b) { return b.amt - a.amt; });
   var ctx2 = document.getElementById("chartPie");
   if (ctx2 && window.Chart) {
-    charts.pie = new Chart(ctx2.getContext("2d"), {
-      type: "doughnut",
-      data: { labels: entries.map(function (d) { return d.cat; }), datasets: [{ data: entries.map(function (d) { return d.amt; }), backgroundColor: ["#7AAACE", "#355872", "#4A8C6F", "#9CD5FF", "#D4A24E", "#6B7D8E", "#C44B4B"] }] },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { color: "#6B7D8E", font: { size: 10 }, padding: 12 } } } },
-    });
+    if (entries.length === 0) {
+      ctx2.style.display = "none";
+      var parent = ctx2.parentElement;
+      var placeholder = parent.querySelector(".chart-placeholder");
+      if (!placeholder) {
+        placeholder = document.createElement("div");
+        placeholder.className = "chart-placeholder flex items-center justify-center h-full text-xs text-c-sub";
+        placeholder.textContent = "No expense data for this period";
+        parent.appendChild(placeholder);
+      }
+    } else {
+      ctx2.style.display = "block";
+      var placeholder = ctx2.parentElement.querySelector(".chart-placeholder");
+      if (placeholder) placeholder.remove();
+      charts.pie = new Chart(ctx2.getContext("2d"), {
+        type: "doughnut",
+        data: { labels: entries.map(function (d) { return d.cat; }), datasets: [{ data: entries.map(function (d) { return d.amt; }), backgroundColor: ["#7AAACE", "#355872", "#4A8C6F", "#9CD5FF", "#D4A24E", "#6B7D8E", "#C44B4B"] }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right", labels: { color: "#6B7D8E", font: { size: 10 }, padding: 12 } } } },
+      });
+    }
   }
 
   var ctx3 = document.getElementById("chartNetFlow");

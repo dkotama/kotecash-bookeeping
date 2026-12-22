@@ -43,6 +43,14 @@ main {
   z-index: 1;
 }
 
+*:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}
+*:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .mono {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }

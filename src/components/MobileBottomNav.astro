@@ -1,5 +1,6 @@
 ---
 import {
+  Briefcase,
   LayoutDashboard,
   ScrollText,
   BarChart3,
@@ -11,14 +12,15 @@ import {
   Calculator,
   Key,
   Target,
-  RefreshCw
+  RefreshCw,
+  User
 } from 'lucide-astro';
 
 const url = new URL(Astro.request.url);
 const current = url.searchParams.get('page') || 'dashboard';
 
 const mainItems = [
-  { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'ledger', label: 'Ledger', icon: ScrollText },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
   { id: 'cicilan', label: 'Debt', icon: CreditCard },
@@ -31,11 +33,11 @@ const moreItems = [
   { id: 'networth', label: 'Net Worth', icon: LineChart },
   { id: 'scenarios', label: 'What-If', icon: Calculator },
   { id: 'goals', label: 'Goals', icon: Target },
-  { id: 'assets', label: 'Assets', icon: Tags },
+  { id: 'assets', label: 'Assets', icon: Briefcase },
   { id: 'creditcard', label: 'Cards', icon: CreditCard },
   { id: 'recurring', label: 'Recurring', icon: RefreshCw },
-  { id: 'account', label: 'Account', icon: Tags },
-  { id: 'api', label: 'API & AI', icon: Key },
+  { id: 'account', label: 'Account', icon: User },
+  { id: 'api', label: 'API Keys', icon: Key },
 ];
 
 const isActive = (id: string) => current === id;

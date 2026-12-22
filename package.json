@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
+    "dev:cf": "bash scripts/cf-dev.sh",
     "start": "astro dev",
     "build": "astro build",
     "preview": "astro preview",

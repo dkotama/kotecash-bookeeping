@@ -55,7 +55,7 @@ const sections = [
     label: 'SETTINGS',
     items: [
       { id: 'account', label: 'Account', icon: User },
-      { id: 'api', label: 'API & AI', icon: Key },
+      { id: 'api', label: 'API Keys', icon: Key },
     ]
   }
 ];
@@ -102,6 +102,7 @@ const isActive = (id: string) => current === id;
 
   <div class="px-1 py-2 border-t border-[var(--c-border)] flex-shrink-0">
     <button id="logout-btn"
+       title="Logout"
        class="nav-item w-full flex items-center gap-3 px-3 py-2.5 mx-1 rounded-custom text-sm text-[var(--c-sub)] hover:text-[var(--c-danger)] hover:bg-[rgba(196,75,75,0.05)] transition-all duration-150 whitespace-nowrap">
       <LogOut class="w-4 h-4 flex-shrink-0" />
       <span class="nav-label">Logout</span>

@@ -89,7 +89,7 @@ const isActive = (id: string) => current === id;
             const active = isActive(item.id);
             return (
               <a href={`/?page=${item.id}`}
-                 class={`nav-item flex items-center gap-3 px-3 py-2.5 mx-1 rounded-custom transition-all duration-150 whitespace-nowrap text-sm ${active ? 'active text-[var(--c-primary)] bg-[rgba(53,88,114,0.08)] font-semibold' : 'text-[var(--c-sub)] hover:text-[var(--c-primary)] hover:bg-[rgba(53,88,114,0.05)]'}`}
+                 class={`nav-item flex items-center gap-3 px-3 py-2.5 mx-1 rounded-custom transition-all duration-150 whitespace-nowrap text-sm ${active ? 'active' : 'text-[var(--c-sub)] hover:text-[var(--c-primary)] hover:bg-[rgba(53,88,114,0.05)]'}`}
                  data-page={item.id}>
                 <Icon class="w-4 h-4 flex-shrink-0" />
                 <span class="nav-label">{item.label}</span>

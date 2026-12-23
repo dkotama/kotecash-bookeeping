@@ -168,6 +168,23 @@ main {
   width: 56px;
 }
 
+/* Active navigation states (used by SPA navigation) */
+.nav-item.active {
+  color: var(--c-primary);
+  background: rgba(53, 88, 114, 0.08);
+  font-weight: 600;
+}
+.mobile-nav a.active,
+#mobile-more-btn.active {
+  color: var(--c-primary);
+  font-weight: 600;
+}
+#mobile-more-overlay a.active {
+  color: var(--c-primary);
+  background: rgba(53, 88, 114, 0.08);
+  font-weight: 600;
+}
+
 /* Hide text labels when collapsed */
 .sidebar-collapsed .nav-label,
 .sidebar-collapsed .nav-section-label,

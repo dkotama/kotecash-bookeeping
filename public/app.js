@@ -266,6 +266,8 @@ function navigate(id, push) {
   document.querySelectorAll("[data-page]").forEach(function (el) {
     el.classList.toggle("active", el.getAttribute("data-page") === id);
   });
+  var moreBtn = document.getElementById("mobile-more-btn");
+  if (moreBtn) moreBtn.classList.toggle("active", ["dashboard", "ledger", "stats", "cicilan"].indexOf(id) === -1);
   // close mobile "more" overlay if open
   var ov = document.getElementById("mobile-more-overlay");
   if (ov) ov.classList.add("hidden");
@@ -612,16 +614,16 @@ function renderLedger() {
   return (
     '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Buku Besar</h1>' +
     '<p class="page-subtitle">Lihat dan kelola semua gerakan uang</p>' +
-    '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">' +
-      '<div class="flex flex-col sm:flex-row flex-wrap gap-2 flex-1 min-w-0">' +
-        '<input id="ledSearch" placeholder="Cari catatan atau tag..." class="input input-sm min-h-[44px] bg-white text-sm w-full sm:flex-1 sm:min-w-[150px] sm:max-w-xs" style="border-color: var(--c-focus);" oninput="filterLedger()">' +
-        '<div class="grid grid-cols-2 gap-2 min-w-0 w-full sm:w-auto">' +
-          '<select id="ledCat" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="filterLedger()"><option value="">Semua Kategori</option>' + catOpts + "</select>" +
-          '<select id="ledKind" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="M.ledgerKindFilter=this.value;filterLedger()"><option value="">Semua Jenis</option>' + kindOpts + "</select>" +
-          '<select id="ledTag" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="M.ledgerTagFilter=this.value;filterLedger()"><option value="">Semua Tag</option>' + tagOpts + "</select>" +
+    '<div class="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-4">' +
+      '<div class="flex flex-col md:flex-row md:items-center gap-2 flex-1 min-w-0">' +
+        '<input id="ledSearch" placeholder="Cari catatan atau tag..." class="input input-sm min-h-[44px] bg-white text-sm w-full min-w-0 md:flex-1 md:min-w-[150px] md:max-w-xs" style="border-color: var(--c-focus);" oninput="filterLedger()">' +
+        '<div class="grid grid-cols-1 md:flex md:items-center gap-2 min-w-0 w-full md:w-auto">' +
+          '<select id="ledCat" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0 md:w-auto md:min-w-[145px]" style="border-color: var(--c-focus);" onchange="filterLedger()"><option value="">Semua Kategori</option>' + catOpts + "</select>" +
+          '<select id="ledKind" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0 md:w-auto md:min-w-[145px]" style="border-color: var(--c-focus);" onchange="M.ledgerKindFilter=this.value;filterLedger()"><option value="">Semua Jenis</option>' + kindOpts + "</select>" +
+          '<select id="ledTag" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0 md:w-auto md:min-w-[145px]" style="border-color: var(--c-focus);" onchange="M.ledgerTagFilter=this.value;filterLedger()"><option value="">Semua Tag</option>' + tagOpts + "</select>" +
         "</div>" +
       "</div>" +
-      '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center justify-center gap-1.5 flex-shrink-0" onclick="showAddTransaction()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah</button>' +
+      '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center justify-center gap-1.5 flex-shrink-0 w-full md:w-auto" onclick="showAddTransaction()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah</button>' +
     "</div>" +
     '<div id="ledgerRows">' + (initialRows || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada gerakan</span></div>') + "</div>"
   );
@@ -782,9 +784,30 @@ function initStatsCharts() {
   });
   var netData = incData.map(function (v, i) { return v - expData[i]; });
 
+  function setChartEmpty(canvas, isEmpty) {
+    if (!canvas || !canvas.parentElement) return;
+    var parent = canvas.parentElement;
+    var placeholder = parent.querySelector(".chart-placeholder");
+    if (isEmpty) {
+      canvas.style.display = "none";
+      if (!placeholder) {
+        placeholder = document.createElement("div");
+        placeholder.className = "chart-placeholder flex items-center justify-center h-full text-xs text-center px-2";
+        placeholder.style.color = "var(--c-sub)";
+        parent.appendChild(placeholder);
+      }
+      placeholder.textContent = "Belum ada data untuk periode ini.";
+    } else {
+      canvas.style.display = "block";
+      if (placeholder) placeholder.remove();
+    }
+  }
+  var hasFlowData = incData.some(function (v) { return v !== 0; }) || expData.some(function (v) { return v !== 0; });
+
   var ctx1 = document.getElementById("chartIncomeExpense");
   if (ctx1 && window.Chart) {
-    charts.bar = new Chart(ctx1.getContext("2d"), {
+    setChartEmpty(ctx1, !hasFlowData);
+    if (hasFlowData) charts.bar = new Chart(ctx1.getContext("2d"), {
       type: "bar",
       data: { labels: months.map(function (m) { return m.label; }), datasets: [
         { label: "Income", data: incData, backgroundColor: "#4A8C6F", borderRadius: 4 },
@@ -820,20 +843,8 @@ function initStatsCharts() {
   var entries = Object.keys(byCat).map(function (k) { return { cat: k, amt: byCat[k] }; }).sort(function (a, b) { return b.amt - a.amt; });
   var ctx2 = document.getElementById("chartPie");
   if (ctx2 && window.Chart) {
-    if (entries.length === 0) {
-      ctx2.style.display = "none";
-      var parent = ctx2.parentElement;
-      var placeholder = parent.querySelector(".chart-placeholder");
-      if (!placeholder) {
-        placeholder = document.createElement("div");
-        placeholder.className = "chart-placeholder flex items-center justify-center h-full text-xs text-c-sub";
-        placeholder.textContent = "No expense data for this period";
-        parent.appendChild(placeholder);
-      }
-    } else {
-      ctx2.style.display = "block";
-      var placeholder = ctx2.parentElement.querySelector(".chart-placeholder");
-      if (placeholder) placeholder.remove();
+    setChartEmpty(ctx2, entries.length === 0);
+    if (entries.length > 0) {
       charts.pie = new Chart(ctx2.getContext("2d"), {
         type: "doughnut",
         data: { labels: entries.map(function (d) { return d.cat; }), datasets: [{ data: entries.map(function (d) { return d.amt; }), backgroundColor: ["#7AAACE", "#355872", "#4A8C6F", "#9CD5FF", "#D4A24E", "#6B7D8E", "#C44B4B"] }] },
@@ -844,10 +855,11 @@ function initStatsCharts() {
 
   var ctx3 = document.getElementById("chartNetFlow");
   if (ctx3 && window.Chart) {
-    charts.netflow = new Chart(ctx3.getContext("2d"), {
+    setChartEmpty(ctx3, !hasFlowData);
+    if (hasFlowData) charts.netflow = new Chart(ctx3.getContext("2d"), {
       type: "line",
       data: { labels: months.map(function (m) { return m.label; }), datasets: [
-        { label: "Net Flow", data: netData, borderColor: "#7AAACE", backgroundColor: "rgba(122,170,206,0.08)", fill: true, tension: 0.3, pointRadius: 4, pointBackgroundColor: "#355872" }
+        { label: "Net Flow", data: netData, borderColor: "#7AAACE", backgroundColor: "rgba(122,170,206,0.08)", fill: true, tension: 0, pointRadius: 4, pointBackgroundColor: "#355872" }
       ] },
       options: {
         responsive: true, maintainAspectRatio: false,

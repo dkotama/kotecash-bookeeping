@@ -51,7 +51,7 @@ const isMoreActive = !mainItems.some(item => isActive(item.id));
     const active = isActive(item.id);
     return (
       <a href={`/?page=${item.id}`}
-         class={`flex flex-col items-center justify-center flex-1 py-1 text-[10px] transition-all duration-150 ${active ? 'text-[var(--c-primary)] font-semibold' : 'text-[var(--c-sub)]'}`}
+         class={`flex flex-col items-center justify-center flex-1 py-1 text-[10px] transition-all duration-150 ${active ? 'active' : 'text-[var(--c-sub)]'}`}
          data-page={item.id}>
         <Icon class="w-5 h-5 mb-0.5" />
         <span>{item.label}</span>
@@ -60,7 +60,7 @@ const isMoreActive = !mainItems.some(item => isActive(item.id));
   })}
 
   <button id="mobile-more-btn"
-          class={`flex flex-col items-center justify-center flex-1 py-1 text-[10px] transition-all duration-150 outline-none ${isMoreActive ? 'text-[var(--c-primary)] font-semibold' : 'text-[var(--c-sub)]'}`}>
+          class={`flex flex-col items-center justify-center flex-1 py-1 text-[10px] transition-all duration-150 outline-none ${isMoreActive ? 'active' : 'text-[var(--c-sub)]'}`}>
     <Ellipsis class="w-5 h-5 mb-0.5" />
     <span>More</span>
   </button>
@@ -74,7 +74,8 @@ const isMoreActive = !mainItems.some(item => isActive(item.id));
       const active = isActive(item.id);
       return (
         <a href={`/?page=${item.id}`}
-           class={`flex flex-col items-center justify-center p-2 rounded-custom transition-colors ${active ? 'text-[var(--c-primary)] bg-[rgba(53,88,114,0.08)] font-semibold' : 'text-[var(--c-sub)] hover:bg-[rgba(53,88,114,0.05)]'}`}>
+           data-page={item.id}
+           class={`flex flex-col items-center justify-center p-2 rounded-custom transition-colors ${active ? 'active' : 'text-[var(--c-sub)] hover:bg-[rgba(53,88,114,0.05)]'}`}>
           <Icon class="w-5 h-5 mb-1" />
           <span class="text-[10px] text-center">{item.label}</span>
         </a>

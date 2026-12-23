@@ -6,6 +6,7 @@ import {
   MOVEMENT_KINDS,
   type MovementKind,
 } from "../formulas";
+import { fetchMovementTags } from "../helpers";
 
 // READ-ONLY compatibility shim. Maps movements -> legacy transaction shape while exposing kind and label.
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -32,7 +33,10 @@ app.get("/", async (c: AppContext) => {
   }
   sql += " ORDER BY m.date DESC, m.id DESC";
 
-  const res = await c.env.DB.prepare(sql).bind(...args).all<any>();
+  const [res, tagMap] = await Promise.all([
+    c.env.DB.prepare(sql).bind(...args).all<any>(),
+    fetchMovementTags(c.env.DB, uid),
+  ]);
   let out = res.results.map((m: any) => {
     const kind: MovementKind = effectiveKind({
       kind: m.kind,
@@ -62,6 +66,7 @@ app.get("/", async (c: AppContext) => {
       dst_kind: m.dst_kind,
       dst_id: m.dst_id,
       cicilan_id: m.dst_kind === "cicilan" ? m.dst_id : null,
+      tags: tagMap.get(m.id) ?? [],
     };
   });
   if (type === "income") out = out.filter((m: any) => m.kind === "income");

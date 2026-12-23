@@ -5,10 +5,18 @@ import {
   classifyMovement,
   effectiveKind,
   movementLabel,
+  slugifyTag,
   MOVEMENT_KINDS,
   type MovementKind,
 } from "../formulas";
-import { notFound, resolveMovementKind } from "../helpers";
+import {
+  notFound,
+  resolveMovementKind,
+  parseTagInput,
+  resolveTagIds,
+  linkMovementTags,
+  fetchMovementTags,
+} from "../helpers";
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 
@@ -37,6 +45,7 @@ app.get("/", async (c: AppContext) => {
   const month = c.req.query("month");
   const q = c.req.query("q");
   const kind = c.req.query("kind");
+  const tag = c.req.query("tag");
 
   let sql = `SELECT m.*, c.name AS category_name, c.type AS category_type
              FROM movements m
@@ -55,13 +64,14 @@ app.get("/", async (c: AppContext) => {
     sql += " AND m.date LIKE ?";
     args.push(`${month}%`);
   }
-  if (q) {
-    sql += " AND m.description LIKE ?";
-    args.push(`%${q}%`);
-  }
   sql += " ORDER BY m.date DESC, m.id DESC";
 
-  const res = await c.env.DB.prepare(sql).bind(...args).all<any>();
+  const [res, tagMap] = await Promise.all([
+    c.env.DB.prepare(sql).bind(...args).all<any>(),
+    fetchMovementTags(c.env.DB, uid),
+  ]);
+  const qLower = (q || "").trim().toLowerCase();
+  const tagSlug = tag && tag !== "all" ? slugifyTag(tag) : "";
   let out = res.results.map((m: any) => {
     const resolvedKind: MovementKind = effectiveKind({
       kind: m.kind,
@@ -74,8 +84,20 @@ app.get("/", async (c: AppContext) => {
       kind: resolvedKind,
       status: m.status ?? "posted",
       label: movementLabel(m.category_name, resolvedKind),
+      tags: tagMap.get(m.id) ?? [],
     };
   });
+  if (qLower) {
+    out = out.filter((m: any) => {
+      if ((m.description || "").toLowerCase().includes(qLower)) return true;
+      return (m.tags || []).some((t: any) => (t.name || "").toLowerCase().includes(qLower));
+    });
+  }
+  if (tagSlug) {
+    out = out.filter((m: any) =>
+      (m.tags || []).some((t: any) => t.slug === tagSlug || slugifyTag(t.name) === tagSlug)
+    );
+  }
   if (kind && kind !== "all" && (MOVEMENT_KINDS as readonly string[]).includes(kind)) {
     out = out.filter((m: any) => m.kind === kind);
   }
@@ -87,6 +109,22 @@ app.post("/", async (c: AppContext) => {
   const body = await c.req.json();
   const err = validateMovementPayload(body);
   if (err) return c.json(err, 400);
+
+  const parsedTags = parseTagInput(body);
+  if (!parsedTags.ok) {
+    const { ok: _ok, ...tagErr } = parsedTags;
+    return c.json(tagErr, 400);
+  }
+  const resolvedTags = await resolveTagIds(
+    c.env.DB,
+    uid,
+    parsedTags.input,
+    body.create_missing_tags === true
+  );
+  if (!resolvedTags.ok) {
+    const { ok: _ok, ...tagErr } = resolvedTags;
+    return c.json(tagErr, 400);
+  }
 
   const kind = await resolveMovementKind(
     c.env.DB,
@@ -113,25 +151,39 @@ app.post("/", async (c: AppContext) => {
       kind
     )
     .run();
-  return c.json({ id: res.meta.last_row_id, kind }, 201);
+  const movementId = Number(res.meta.last_row_id);
+  if (resolvedTags.ids.length) {
+    await linkMovementTags(c.env.DB, movementId, resolvedTags.ids);
+  }
+  return c.json({ id: res.meta.last_row_id, kind, tags: resolvedTags.ids }, 201);
 });
 
 app.post("/batch", async (c: AppContext) => {
   const uid = c.get("userId");
-  const { items } = await c.req.json();
+  const batchBody = await c.req.json();
+  const { items } = batchBody;
   if (!Array.isArray(items) || !items.length) {
     return c.json({ error: "items[] wajib diisi.", code: "items_required", field: "items" }, 400);
   }
 
+  const tagInputs = [];
   for (let i = 0; i < items.length; i++) {
     const err = validateMovementPayload(items[i]);
     if (err) {
       return c.json({ ...err, index: i }, 400);
     }
+    const parsedTags = parseTagInput(items[i]);
+    if (!parsedTags.ok) {
+      const { ok: _ok, ...tagErr } = parsedTags;
+      return c.json({ ...tagErr, index: i }, 400);
+    }
+    tagInputs.push(parsedTags.input);
   }
 
   const kinds: MovementKind[] = [];
-  for (const b of items) {
+  const tagIdsByItem: number[][] = [];
+  for (let i = 0; i < items.length; i++) {
+    const b = items[i];
     kinds.push(
       await resolveMovementKind(
         c.env.DB,
@@ -141,27 +193,59 @@ app.post("/batch", async (c: AppContext) => {
         b.category_id ?? null
       )
     );
+    const createMissing = batchBody.create_missing_tags === true || b.create_missing_tags === true;
+    const resolvedTags = await resolveTagIds(c.env.DB, uid, tagInputs[i], createMissing);
+    if (!resolvedTags.ok) {
+      const { ok: _ok, ...tagErr } = resolvedTags;
+      return c.json({ ...tagErr, index: i }, 400);
+    }
+    tagIdsByItem.push(resolvedTags.ids);
   }
 
-  const stmts = items.map((b: any, i: number) =>
-    c.env.DB.prepare(
-      `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted')`
-    ).bind(
-      uid,
-      b.date,
-      b.amount,
-      b.description ?? null,
-      b.category_id ?? null,
-      b.src_kind ?? null,
-      b.src_id ?? null,
-      b.dst_kind ?? null,
-      b.dst_id ?? null,
-      kinds[i]
-    )
-  );
-
-  await c.env.DB.batch(stmts);
+  if (tagIdsByItem.some((ids) => ids.length > 0)) {
+    for (let i = 0; i < items.length; i++) {
+      const b = items[i];
+      const res = await c.env.DB.prepare(
+        `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted')`
+      )
+        .bind(
+          uid,
+          b.date,
+          b.amount,
+          b.description ?? null,
+          b.category_id ?? null,
+          b.src_kind ?? null,
+          b.src_id ?? null,
+          b.dst_kind ?? null,
+          b.dst_id ?? null,
+          kinds[i]
+        )
+        .run();
+      if (tagIdsByItem[i].length) {
+        await linkMovementTags(c.env.DB, Number(res.meta.last_row_id), tagIdsByItem[i]);
+      }
+    }
+  } else {
+    const stmts = items.map((b: any, i: number) =>
+      c.env.DB.prepare(
+        `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted')`
+      ).bind(
+        uid,
+        b.date,
+        b.amount,
+        b.description ?? null,
+        b.category_id ?? null,
+        b.src_kind ?? null,
+        b.src_id ?? null,
+        b.dst_kind ?? null,
+        b.dst_id ?? null,
+        kinds[i]
+      )
+    );
+    await c.env.DB.batch(stmts);
+  }
   return c.json({ created: items.length }, 201);
 });
 
@@ -171,6 +255,22 @@ app.put("/:id", async (c: AppContext) => {
   const body = await c.req.json();
   const err = validateMovementPayload(body);
   if (err) return c.json(err, 400);
+
+  const parsedTags = parseTagInput(body);
+  if (!parsedTags.ok) {
+    const { ok: _ok, ...tagErr } = parsedTags;
+    return c.json(tagErr, 400);
+  }
+  const resolvedTags = await resolveTagIds(
+    c.env.DB,
+    uid,
+    parsedTags.input,
+    body.create_missing_tags === true
+  );
+  if (!resolvedTags.ok) {
+    const { ok: _ok, ...tagErr } = resolvedTags;
+    return c.json(tagErr, 400);
+  }
 
   const kind = await resolveMovementKind(
     c.env.DB,
@@ -200,6 +300,9 @@ app.put("/:id", async (c: AppContext) => {
     .run();
 
   if (res.meta?.changes === 0) return notFound(c);
+  if (parsedTags.input.present) {
+    await linkMovementTags(c.env.DB, Number(id), resolvedTags.ids, true);
+  }
   return c.json({ success: true, kind });
 });
 

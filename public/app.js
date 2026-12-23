@@ -12,6 +12,7 @@ var M = {
   cicilan: [], txns: [], networth: [], goals: [], earmarks: [],
   budgets: [], expenseCats: [], incomeCats: [],
   recurring: [], stats: null, statsPeriod: "", ledgerKindFilter: "",
+  tags: [], tagStats: [], ledgerTagFilter: "",
 };
 
 var KIND_META = {
@@ -127,12 +128,12 @@ async function loadAll() {
     api("/api/deposits"), api("/api/portfolios"), api("/api/cicilan"),
     api("/api/goals"), api("/api/budgets"), api("/api/movements"),
     api("/api/dashboard?period=" + dashPeriod), api("/api/net-worth"), api("/api/recurring"),
-    api(statsUrl),
+    api(statsUrl), api("/api/tags"), api("/api/stats/tags?period=all"),
   ]);
   var cats = data[0], wallets = data[1], ccs = data[2], deps = data[3],
     ports = data[4], cics = data[5], goals = data[6], buds = data[7],
     txns = data[8], dash = data[9], nw = data[10], recur = data[11],
-    stats = data[12];
+    stats = data[12], tags = data[13], tagStats = data[14];
 
   cats.forEach(function (c) { CATMAP[c.name] = c.id; });
   M.expenseCats = cats.filter(function (c) { return c.type === "expense"; }).map(function (c) { return c.name; });
@@ -191,9 +192,14 @@ async function loadAll() {
       id: t.id, date: t.date, cat: lbl, desc: t.description, amount: t.amount,
       method: t.payment_method, type: k, kind: k, label: lbl, status: t.status || "posted",
       category_id: t.category_id, src_kind: t.src_kind, src_id: t.src_id,
-      dst_kind: t.dst_kind, dst_id: t.dst_id,
+      dst_kind: t.dst_kind, dst_id: t.dst_id, tags: t.tags || [],
     };
   });
+
+  M.tags = (tags || []).map(function (t) {
+    return { id: t.id, name: t.name, slug: t.slug, needs_review: t.needs_review, movement_count: t.movement_count || 0 };
+  });
+  M.tagStats = (tagStats && tagStats.tags) || [];
 
   M.stats = stats;
   M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
@@ -286,6 +292,7 @@ function renderPage(id) {
     case "ledger": return renderLedger();
     case "stats": return renderStats();
     case "categories": return renderCategories();
+    case "tags": return renderTags();
     case "budgets": return renderBudgets();
     case "cicilan": return renderCicilan();
     case "recurring": return renderRecurring();
@@ -505,6 +512,18 @@ function openLedgerWithKind(kind) {
   navigate("ledger");
 }
 
+function tagChipsHTML(tags, max) {
+  if (!tags || !tags.length) return "";
+  var list = max ? tags.slice(0, max) : tags;
+  var html = list.map(function (tg) {
+    return '<span class="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium max-w-[120px]" style="background:rgba(122,170,206,0.12);color:var(--c-primary);"><span class="truncate">' + esc(tg.name) + "</span></span>";
+  }).join("");
+  if (tags.length > list.length) {
+    html += '<span class="text-[9px]" style="color:var(--c-sub);">+' + (tags.length - list.length) + "</span>";
+  }
+  return html;
+}
+
 function ledgerRowHTML(t) {
   var k = t.kind || "uncategorized";
   var km = kindMeta(k);
@@ -519,7 +538,10 @@ function ledgerRowHTML(t) {
     '<div class="card-row ledger-row ledger-desktop">' +
       '<span class="mono text-[11px] flex-shrink-0" style="color:var(--c-sub);width:74px;">' + (t.date || "") + "</span>" +
       '<span class="inline-flex items-center gap-1.5 text-[11px] font-medium flex-shrink-0" style="width:140px;color:' + (k === "uncategorized" ? "var(--c-warning)" : "var(--c-ink)") + ';"><i data-lucide="' + km.icon + '" class="w-3.5 h-3.5 flex-shrink-0"></i><span class="truncate">' + esc(lbl) + "</span></span>" +
-      '<span class="text-[11px] flex-1 truncate" style="color:var(--c-sub);min-width:0;">' + esc(t.desc || "") + "</span>" +
+      '<span class="flex-1 min-w-0 flex items-center gap-1.5 overflow-hidden">' +
+        '<span class="text-[11px] truncate" style="color:var(--c-sub);min-width:0;">' + esc(t.desc || "") + "</span>" +
+        (t.tags && t.tags.length ? '<span class="flex items-center gap-1 flex-shrink-0">' + tagChipsHTML(t.tags, 2) + "</span>" : "") +
+      "</span>" +
       '<span class="text-[10px] flex-shrink-0 hidden sm:inline" style="color:var(--c-sub);width:72px;">' + esc(accountHint) + "</span>" +
       '<span class="mono text-[11px] text-right flex-shrink-0 font-medium ' + amtColor + '" style="width:110px;">' + amt + "</span>" +
       '<span class="flex gap-1 flex-shrink-0">' +
@@ -534,6 +556,7 @@ function ledgerRowHTML(t) {
         '<span class="text-sm font-medium min-w-0 truncate" style="color:var(--c-ink);">' + esc(t.desc || lbl) + "</span>" +
         '<span class="mono text-sm font-semibold flex-shrink-0 ' + amtColor + '">' + amt + "</span>" +
       "</div>" +
+      (t.tags && t.tags.length ? '<div class="flex flex-wrap gap-1 min-w-0">' + tagChipsHTML(t.tags, 4) + "</div>" : "") +
       '<div class="flex items-center gap-1.5 text-[11px] min-w-0" style="color:var(--c-sub);">' +
         '<i data-lucide="' + km.icon + '" class="w-3 h-3 flex-shrink-0"></i>' +
         '<span class="truncate">' + esc(lbl) + "</span>" +
@@ -553,37 +576,49 @@ function getFilteredLedgerTxns() {
   var qEl = document.getElementById("ledSearch");
   var catEl = document.getElementById("ledCat");
   var kindEl = document.getElementById("ledKind");
+  var tagEl = document.getElementById("ledTag");
   var q = (qEl ? qEl.value : "").toLowerCase();
   var cat = catEl ? catEl.value : "";
   var kind = kindEl ? kindEl.value : (M.ledgerKindFilter || "");
+  var tag = tagEl ? tagEl.value : (M.ledgerTagFilter || "");
   return M.txns.filter(function (t) {
-    if (q && (t.desc || "").toLowerCase().indexOf(q) < 0 && (t.label || "").toLowerCase().indexOf(q) < 0) return false;
+    var tags = t.tags || [];
+    var tagNames = tags.map(function (x) { return (x.name || "").toLowerCase(); }).join(" ");
+    if (q && (t.desc || "").toLowerCase().indexOf(q) < 0 && (t.label || "").toLowerCase().indexOf(q) < 0 && tagNames.indexOf(q) < 0) return false;
     if (cat && t.label !== cat) return false;
     if (kind && t.kind !== kind) return false;
+    if (tag && !tags.some(function (x) { return x.slug === tag || x.name === tag; })) return false;
     return true;
   });
 }
 
 function renderLedger() {
   var activeKind = M.ledgerKindFilter || "";
+  var activeTag = M.ledgerTagFilter || "";
   var initialRows = M.txns.filter(function (t) {
-    return !activeKind || t.kind === activeKind;
+    if (activeKind && t.kind !== activeKind) return false;
+    if (activeTag && !(t.tags || []).some(function (x) { return x.slug === activeTag; })) return false;
+    return true;
   }).map(ledgerRowHTML).join("");
   var cats = M.expenseCats.concat(M.incomeCats);
   var catOpts = cats.map(function (c) { return "<option>" + esc(c) + "</option>"; }).join("");
   var kindOpts = Object.keys(KIND_META).map(function (k) {
     return '<option value="' + k + '" ' + (activeKind === k ? "selected" : "") + ">" + esc(KIND_META[k].label) + "</option>";
   }).join("");
+  var tagOpts = M.tags.map(function (tg) {
+    return '<option value="' + esc(tg.slug) + '" ' + (activeTag === tg.slug ? "selected" : "") + ">" + esc(tg.name) + "</option>";
+  }).join("");
 
   return (
     '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Buku Besar</h1>' +
     '<p class="page-subtitle">Lihat dan kelola semua gerakan uang</p>' +
     '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">' +
-      '<div class="flex flex-col sm:flex-row flex-wrap gap-2 flex-1">' +
-        '<input id="ledSearch" placeholder="Cari catatan..." class="input input-sm min-h-[44px] bg-white text-sm w-full sm:flex-1 sm:min-w-[150px] sm:max-w-xs" style="border-color: var(--c-focus);" oninput="filterLedger()">' +
-        '<div class="grid grid-cols-2 gap-2 min-w-0">' +
+      '<div class="flex flex-col sm:flex-row flex-wrap gap-2 flex-1 min-w-0">' +
+        '<input id="ledSearch" placeholder="Cari catatan atau tag..." class="input input-sm min-h-[44px] bg-white text-sm w-full sm:flex-1 sm:min-w-[150px] sm:max-w-xs" style="border-color: var(--c-focus);" oninput="filterLedger()">' +
+        '<div class="grid grid-cols-2 gap-2 min-w-0 w-full sm:w-auto">' +
           '<select id="ledCat" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="filterLedger()"><option value="">Semua Kategori</option>' + catOpts + "</select>" +
           '<select id="ledKind" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="M.ledgerKindFilter=this.value;filterLedger()"><option value="">Semua Jenis</option>' + kindOpts + "</select>" +
+          '<select id="ledTag" class="select select-sm min-h-[44px] bg-white text-sm w-full min-w-0" style="border-color: var(--c-focus);" onchange="M.ledgerTagFilter=this.value;filterLedger()"><option value="">Semua Tag</option>' + tagOpts + "</select>" +
         "</div>" +
       "</div>" +
       '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center justify-center gap-1.5 flex-shrink-0" onclick="showAddTransaction()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah</button>' +
@@ -1302,6 +1337,7 @@ function showAddTransaction(editId) {
       '<div id="mfSrcWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Sumber</label><select id="mfSrcWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + srcWalletOpts + '</select><p id="mfSrcWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div id="mfDstWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Tujuan</label><select id="mfDstWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + dstWalletOpts + '</select><p id="mfDstWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div id="mfCatWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Kategori</label><select id="mfCat" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + catOpts + "</select></div>" +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tag</label><input type="text" list="mfTagList" id="mfTags" value="' + esc(t && t.tags ? t.tags.map(function (x) { return x.name; }).join(", ") : "") + '" oninput="setFieldError(\'mfTags\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);" placeholder="Contoh: LUPA, Project Contoh 2026"><datalist id="mfTagList">' + M.tags.map(function (tg) { return '<option value="' + esc(tg.name) + '"></option>'; }).join("") + '</datalist><p id="mfTagsErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Catatan</label><input type="text" id="mfNotes" value="' + esc(t ? (t.desc || "") : "") + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"></div>' +
       '<button id="mfSubmitBtn" class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveTransaction(' + (editId || "0") + ')">' + (t ? "Simpan" : "Tambah Gerakan") + "</button>" +
     "</div>"
@@ -1362,6 +1398,9 @@ async function saveTransaction(id) {
     }
   }
 
+  var tagsRaw = (document.getElementById("mfTags")?.value || "");
+  var tags = tagsRaw.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+
   var body = {
     amount: amount,
     date: document.getElementById("mfDate").value,
@@ -1371,6 +1410,8 @@ async function saveTransaction(id) {
     src_id: src.id,
     dst_kind: dst.kind,
     dst_id: dst.id,
+    tags: tags,
+    create_missing_tags: true,
   };
 
   var btn = document.getElementById("mfSubmitBtn");
@@ -1384,6 +1425,9 @@ async function saveTransaction(id) {
     if (e.field === "amount") {
       setFieldError("mfAmount", e.message);
       document.getElementById("mfAmount").focus();
+    } else if (e.field === "tags") {
+      setFieldError("mfTags", e.message);
+      document.getElementById("mfTags").focus();
     } else {
       toast(e.message, true);
     }
@@ -1393,6 +1437,147 @@ async function editTransaction(id) { showAddTransaction(id); }
 async function deleteTransaction(id) {
   if (!confirm("Hapus gerakan ini?")) return;
   try { await api("/api/movements/" + id, { method: "DELETE" }); await reload("ledger"); toast("Terhapus"); } catch (e) { toast(e.message, true); }
+}
+
+/* Tags */
+function openLedgerWithTag(slug) {
+  M.ledgerTagFilter = slug || "";
+  M.ledgerKindFilter = "";
+  navigate("ledger");
+}
+
+function renderTags() {
+  var statsById = {};
+  M.tagStats.forEach(function (s) { statsById[s.id] = s; });
+  var reviewTags = M.tags.filter(function (tg) { return tg.needs_review; });
+  var reviewIds = reviewTags.map(function (tg) { return tg.id; });
+  var lupaMovements = M.txns.filter(function (t) {
+    return (t.tags || []).some(function (tg) { return tg.needs_review || reviewIds.indexOf(tg.id) >= 0; });
+  });
+  var lupaTotal = lupaMovements.reduce(function (s, t) { return s + t.amount; }, 0);
+
+  var lupaRows = lupaMovements.map(function (t) {
+    return '<div class="card-row min-w-0">' +
+      '<div class="flex-1 min-w-0">' +
+        '<div class="text-sm font-medium truncate" style="color:var(--c-ink);">' + esc(t.desc || t.label || "(tanpa catatan)") + '</div>' +
+        '<div class="text-[11px] flex flex-wrap gap-1.5" style="color:var(--c-sub);"><span class="mono">' + esc(t.date || "") + '</span><span>·</span><span>' + esc(t.label || "") + '</span>' +
+          (t.tags || []).map(function (tg) { return '<span class="px-1.5 py-0.5 rounded text-[9px]" style="background:rgba(212,162,78,0.12);color:var(--c-warning);">' + esc(tg.name) + '</span>'; }).join("") +
+        '</div>' +
+      '</div>' +
+      '<div class="flex items-center gap-1 flex-shrink-0">' +
+        '<span class="mono text-sm font-semibold" style="color:var(--c-ink);">Rp' + fmt(t.amount) + '</span>' +
+        '<button class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg" style="color:var(--c-sub);" onclick="editTransaction(' + t.id + ')" aria-label="Ubah gerakan"><i data-lucide="pencil" class="w-4 h-4"></i></button>' +
+        '<button class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[10px] font-semibold" style="color:var(--c-success);" onclick="markLupaFixed(' + t.id + ')" aria-label="Tandai sudah beres">Beres</button>' +
+      '</div>' +
+    '</div>';
+  }).join("");
+
+  var tagCards = M.tags.map(function (tg) {
+    var st = statsById[tg.id] || { count: tg.movement_count, total: 0, byKind: [] };
+    var kindLines = (st.byKind || []).map(function (k) {
+      return '<span class="text-[10px] px-1.5 py-0.5 rounded" style="background:rgba(53,88,114,0.05);color:var(--c-sub);">' + esc(k.label) + ': Rp' + fmt(k.total) + '</span>';
+    }).join("");
+    var otherOpts = M.tags.filter(function (x) { return x.id !== tg.id; }).map(function (x) {
+      return '<option value="' + x.id + '">' + esc(x.name) + '</option>';
+    }).join("");
+    return '<div class="card p-4 mb-2 min-w-0">' +
+      '<div class="flex flex-wrap items-start justify-between gap-2 min-w-0">' +
+        '<div class="min-w-0 flex-1">' +
+          '<div class="flex items-center gap-1.5 flex-wrap min-w-0">' +
+            '<button class="text-sm font-semibold text-left break-words" style="color:var(--c-ink);background:none;border:none;padding:0;cursor:pointer;" onclick="openLedgerWithTag(\'' + esc(tg.slug) + '\')">' + esc(tg.name) + '</button>' +
+            (tg.needs_review ? '<span class="text-[9px] px-1.5 py-0.5 rounded-full font-semibold" style="background:rgba(212,162,78,0.12);color:var(--c-warning);">Perlu dicek</span>' : "") +
+          '</div>' +
+          '<div class="text-[11px] mt-0.5" style="color:var(--c-sub);">' + (tg.movement_count || 0) + ' gerakan · Total Rp' + fmt(st.total || 0) + '</div>' +
+          (kindLines ? '<div class="flex flex-wrap gap-1 mt-1.5">' + kindLines + '</div>' : "") +
+        '</div>' +
+        '<div class="flex items-center gap-1 flex-shrink-0">' +
+          '<button class="px-3 min-h-[44px] rounded-lg text-xs font-medium" style="background:rgba(53,88,114,0.05);color:var(--c-primary);" onclick="showRenameTag(' + tg.id + ')">Ganti nama</button>' +
+          (otherOpts ? '<button class="px-3 min-h-[44px] rounded-lg text-xs font-medium" style="background:rgba(122,170,206,0.12);color:var(--c-primary);" onclick="showMergeTag(' + tg.id + ')">Gabung</button>' : "") +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }).join("");
+
+  return '<div class="flex flex-wrap items-center justify-between gap-2">' +
+      '<div><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Tag</h1>' +
+      '<p class="page-subtitle" style="margin-bottom:0;">Kelola tag, gabung tag, dan antrean LUPA</p></div>' +
+      '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showAddTag()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah Tag</button>' +
+    '</div>' +
+    '<div class="card p-4 mt-4 mb-5 min-w-0" style="border-left:4px solid ' + (lupaMovements.length ? "var(--c-warning)" : "var(--c-success)") + ';">' +
+      '<div class="flex flex-wrap items-center justify-between gap-2">' +
+        '<div><div class="section-title" style="margin-bottom:2px;">Antrean LUPA</div>' +
+        '<div class="text-xs" style="color:var(--c-sub);">' + lupaMovements.length + ' gerakan perlu dicek</div></div>' +
+        '<div class="mono text-base font-bold" style="color:var(--c-warning);">Rp' + fmt(lupaTotal) + '</div>' +
+      '</div>' +
+      '<div class="mt-3">' + (lupaRows || '<div class="text-xs" style="color:var(--c-sub);">Tidak ada antrean LUPA</div>') + '</div>' +
+    '</div>' +
+    '<div class="section-title">Semua Tag</div>' +
+    (tagCards || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada tag</span></div>');
+}
+
+function showAddTag() {
+  openModal("Tambah Tag", '<div style="display:flex;flex-direction:column;gap:12px;">' +
+    '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Nama tag</label><input id="ntName" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);" placeholder="Contoh: Project Contoh 2026"><p id="ntNameErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
+    saveBtn("Simpan", "saveTag()") + '</div>');
+}
+async function saveTag() {
+  var name = (document.getElementById("ntName").value || "").trim();
+  if (!name) return setFieldError("ntName", "Nama tag wajib diisi.");
+  try {
+    await api("/api/tags", { method: "POST", body: { name: name } });
+    closeModal(); await reload("tags"); toast("Tag tersimpan");
+  } catch (e) {
+    if (e.field === "name") setFieldError("ntName", e.message); else toast(e.message, true);
+  }
+}
+function showRenameTag(id) {
+  var tg = M.tags.find(function (x) { return x.id === id; });
+  if (!tg) return;
+  openModal("Ganti Nama Tag", '<div style="display:flex;flex-direction:column;gap:12px;">' +
+    '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Nama tag</label><input id="rtName" value="' + esc(tg.name) + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><p id="rtNameErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
+    saveBtn("Simpan", "saveRenameTag(" + tg.id + ")") + '</div>');
+}
+async function saveRenameTag(id) {
+  var name = (document.getElementById("rtName").value || "").trim();
+  if (!name) return setFieldError("rtName", "Nama tag wajib diisi.");
+  try {
+    await api("/api/tags/" + id, { method: "PUT", body: { name: name } });
+    closeModal(); await reload("tags"); toast("Nama tag diubah");
+  } catch (e) {
+    if (e.field === "name") setFieldError("rtName", e.message); else toast(e.message, true);
+  }
+}
+function showMergeTag(id) {
+  var tg = M.tags.find(function (x) { return x.id === id; });
+  if (!tg) return;
+  var opts = M.tags.filter(function (x) { return x.id !== id; }).map(function (x) {
+    return '<option value="' + x.id + '">' + esc(x.name) + '</option>';
+  }).join("");
+  openModal("Gabung Tag", '<div style="display:flex;flex-direction:column;gap:12px;">' +
+    '<p class="text-xs" style="color:var(--c-sub);">Gabung <b>' + esc(tg.name) + '</b> ke tag lain. Semua gerakan pindah tanpa dobel.</p>' +
+    fld("mgInto", "Tag tujuan", sel(opts)) +
+    saveBtn("Gabung", "doMergeTag(" + tg.id + ")") + '</div>');
+}
+async function doMergeTag(id) {
+  var intoId = Number(document.getElementById("mgInto").value);
+  if (!intoId) return;
+  try {
+    await api("/api/tags/" + id + "/merge", { method: "POST", body: { into_id: intoId } });
+    closeModal(); await reload("tags"); toast("Tag digabung");
+  } catch (e) { toast(e.message, true); }
+}
+async function markLupaFixed(id) {
+  var t = M.txns.find(function (x) { return x.id === id; });
+  if (!t) return;
+  var remaining = (t.tags || []).filter(function (tg) { return !tg.needs_review; }).map(function (tg) { return tg.name; });
+  try {
+    await api("/api/movements/" + id, { method: "PUT", body: {
+      amount: t.amount, date: t.date, category_id: t.category_id, description: t.desc,
+      src_kind: t.src_kind, src_id: t.src_id, dst_kind: t.dst_kind, dst_id: t.dst_id,
+      tags: remaining, create_missing_tags: true,
+    } });
+    await reload("tags"); toast("Gerakan ditandai beres");
+  } catch (e) { toast(e.message, true); }
 }
 
 /* Categories */

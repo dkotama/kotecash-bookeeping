@@ -12,6 +12,7 @@ import cicilan from "./routes/cicilan";
 import tokens from "./routes/tokens";
 import networth from "./routes/networth";
 import stats from "./routes/stats";
+import tags from "./routes/tags";
 import { creditCards, deposits, portfolios } from "./routes/misc";
 import { categories, budgets, earmarks } from "./routes/manage";
 
@@ -115,6 +116,7 @@ app.route("/api/cicilan", cicilan);
 app.route("/api/tokens", tokens);
 app.route("/api/net-worth", networth);
 app.route("/api/stats", stats);
+app.route("/api/tags", tags);
 app.route("/api/credit-cards", creditCards);
 app.route("/api/deposits", deposits);
 app.route("/api/portfolios", portfolios);

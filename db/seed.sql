@@ -160,3 +160,30 @@ INSERT INTO movements (user_id, date, amount, description, category_id, src_kind
   -- transfers & investments
   (1, '2026-06-06',  500000,  'Top-up GoPay',        NULL, 'wallet', 1, 'wallet', 2, 'transfer'),
   (1, '2026-06-19', 2000000,  'Buy stocks',          2, 'wallet', 1, 'portfolio', 1, 'investment');
+
+-- ── Tags (Phase 3 mock data) ──────────────────────────────────
+INSERT INTO tags (id, user_id, name, slug, needs_review) VALUES
+  (1, 1, 'Keluarga',          'keluarga',           0),
+  (2, 1, 'Project Contoh 2026', 'project-contoh-2026',  0),
+  (3, 1, 'LUPA',              'lupa',               1),
+  (4, 1, 'Pajak',             'pajak',              0);
+
+-- Prefixed descriptions for the Phase 3 dry run and LUPA queue
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind) VALUES
+  (1, '2026-06-22',  200000, '[LUPA] Tarik tunai',           NULL, 'wallet', 3, NULL, NULL, 'uncategorized'),
+  (1, '2026-06-23',    5000, '[LUPA] Parkir motor',          NULL, 'wallet', 3, NULL, NULL, 'uncategorized'),
+  (1, '2026-06-24',  350000, '[Project Contoh 2026] Beli kabel', 10, 'wallet', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-25',  400000, '[P-002] Reimburse tiket',     NULL, 'wallet', 1, NULL, NULL, 'uncategorized'),
+  (1, '2026-06-26',   99000, '[P-MEI] Langganan cloud',       7, 'credit_card', 1, NULL, NULL, 'expense'),
+  (1, '2026-06-27',  300000, '[Piutang Budi] Pinjam uang',   NULL, 'wallet', 1, NULL, NULL, 'uncategorized');
+
+INSERT INTO movement_tags (movement_id, tag_id)
+  SELECT id, 1 FROM movements WHERE user_id=1 AND description='Dinner out';
+INSERT INTO movement_tags (movement_id, tag_id)
+  SELECT id, 2 FROM movements WHERE user_id=1 AND description='Freelance project';
+INSERT INTO movement_tags (movement_id, tag_id)
+  SELECT id, 3 FROM movements WHERE user_id=1 AND description='[LUPA] Tarik tunai';
+INSERT INTO movement_tags (movement_id, tag_id)
+  SELECT id, 1 FROM movements WHERE user_id=1 AND description IN ('Rent June', 'Pharmacy', 'Weekly groceries');
+INSERT INTO movement_tags (movement_id, tag_id)
+  SELECT id, 4 FROM movements WHERE user_id=1 AND description='Shopping';

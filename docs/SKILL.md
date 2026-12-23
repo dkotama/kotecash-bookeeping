@@ -1,10 +1,10 @@
 ---
 name: kotecash
 description: Interact with the kotecash household finance API via the movements ledger — wallets, deposits, portfolios, credit cards, cicilan, budgets, goals, and recurring payments.
-version: 2.0.0
+version: 2.1.0
 ---
 
-# KoteCash — AI Agent Skill (v2.0.0)
+# KoteCash — AI Agent Skill (v2.1.0)
 
 A household finance ledger built on a single **movements** ledger: every money movement is one row with an explicit source and destination account. Use this skill to record spending, move money between accounts, manage budgets, track debt, schedule recurring payments, and report financial health.
 
@@ -92,7 +92,8 @@ The universal write primitive. One row per money movement.
   "src_kind": "wallet",
   "src_id": 6,
   "dst_kind": null,
-  "dst_id": null
+  "dst_id": null,
+  "tags": ["LUPA"]
 }
 ```
 - `amount` must be a **JSON number** that is a positive safe integer (rupiah, no decimals, no strings).
@@ -109,11 +110,21 @@ The universal write primitive. One row per money movement.
   - `uncategorized` (outside flow without matching category)
   - Future phases reserve: `adjustment`, `interest`, `pair`, `passthrough`, `debt`.
 - **Category rule**: `category_id` is required only for `income` and `expense`. Structural transfers (`transfer`, `card_payment`, `cicilan_payment`, `investment`) do not need a category.
-- `GET /api/movements` filters: `?wallet_id=&category=&kind=&month=YYYY-MM&q=`. `wallet_id` matches either end. Returns `kind`, `status`, and `label`.
+- **Tags**: one category per movement, many tags per movement. Send `tags: ["LUPA", "Project Contoh 2026"]` or `tag_ids: [1, 2]` on `POST`/`PUT` and on each item of `POST /api/movements/batch`. Tags do not change kind or totals. `GET` responses include `tags: [{ id, name, slug, needs_review }]`.
+- **Unknown tag names**: rejected with `400 tag_not_found` and `field: "tags"`, unless the request sends `"create_missing_tags": true`. Agents must send that flag explicitly when creating a new tag.
+- `GET /api/movements` filters: `?wallet_id=&category=&kind=&month=YYYY-MM&tag=NAMA&q=`. `q` searches description and tag names. `tag` matches the tag name or slug. `wallet_id` matches either end. Returns `kind`, `status`, `label`, and `tags`.
 - `POST /api/movements/batch` → `{ "items": [ {…same shape…}, … ] }`. Validates all rows first; on any error returns `400` with `index` (0-based), `code`, and `field`, and saves zero rows.
 - `PUT /api/movements/:id` (full replace), `DELETE /api/movements/:id`. All `PUT` and `DELETE` endpoints return `404 not_found` if no row matched.
 
 > **Backwards compat:** `GET /api/transactions` still works as a **read-only** view (maps movements → old `{type, category_id, …}` shape) so existing consumers keep running. Writes go to `/api/movements`.
+
+### Tags — `/api/tags`
+- `GET /api/tags` → active tags with `movement_count`; `?review=1` returns tags that need review (for example `LUPA`).
+- `POST /api/tags` → `{ "name": "Project Contoh 2026" }`. Duplicate name/slug returns `400 tag_exists`.
+- `PUT /api/tags/:id` → `{ "name": "Nama Baru" }` (rename). `404 not_found` if missing.
+- `POST /api/tags/:id/merge` → `{ "into_id": 2 }`. Moves all links to the target tag without duplicates, then archives the source tag.
+- `DELETE /api/tags/:id` → archive the tag. Existing movement links stay.
+- `GET /api/stats/tags?month=YYYY-MM` or `?period=all` → per-tag `count`, `total`, and `byKind` lines (posted movements only).
 
 ### Wallets
 - `POST /api/wallets` → `{ name, type ("bank"|"e-wallet"|"cash"), account_number, initial_balance }`
@@ -211,6 +222,11 @@ Templates that auto-generate movements on a schedule. Sweep runs lazily on each 
   - `400 amount_not_integer`: amount has decimals or is not a safe integer (for example `1.5`)
   - `400 amount_not_positive`: amount is `<= 0`
   - `400 field_not_supported`: field not supported on this route (for example `initial_balance` on `PUT /api/wallets/:id`)
+  - `400 tag_not_found`: tag name or `tag_ids` does not exist and `create_missing_tags` is not true
+  - `400 tag_name_required`: tag name is empty
+  - `400 tag_exists`: tag name or slug is already used
+  - `400 tags_invalid` / `tag_ids_invalid`: tags field is not a list of names / positive integer ids
+  - `400 tag_merge_self`: `into_id` is the same as the source tag
   - `404 not_found`: `PUT` or `DELETE` matched no row
 
 ## Health Tiers (for interpretation)

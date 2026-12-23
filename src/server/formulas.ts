@@ -159,6 +159,152 @@ export function movementLabel(
   return KIND_META[k].label;
 }
 
+export function slugifyTag(name: string): string {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9_-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export interface ParsedBracketPrefixes {
+  pairCodes: string[];
+  receivableNames: string[];
+  tags: { name: string; needs_review: boolean }[];
+  description: string;
+  originalDescription: string;
+}
+
+/**
+ * Reads leading bracket prefixes from a description.
+ * Pair and receivable prefixes are identified but never turned into tags.
+ */
+export function parseBracketPrefixes(description: string | null | undefined): ParsedBracketPrefixes {
+  const original = String(description ?? "");
+  let rest = original.trim();
+  const pairCodes: string[] = [];
+  const receivableNames: string[] = [];
+  const tags: { name: string; needs_review: boolean }[] = [];
+  const seenTags = new Set<string>();
+
+  while (rest.startsWith("[")) {
+    const close = rest.indexOf("]");
+    if (close <= 1) break;
+    const content = rest.slice(1, close).trim();
+    if (!content) break;
+    rest = rest.slice(close + 1).trimStart();
+
+    const pairMatch = content.match(/^P-(?:\d{3}|MEI)$/i);
+    if (pairMatch) {
+      const code = content.toUpperCase();
+      if (!pairCodes.includes(code)) pairCodes.push(code);
+      continue;
+    }
+    const receivableMatch = content.match(/^Piutang\s+(.+)$/i);
+    if (receivableMatch) {
+      const person = receivableMatch[1].trim();
+      if (person && !receivableNames.includes(person)) receivableNames.push(person);
+      continue;
+    }
+
+    const name = content.replace(/\s+/g, " ").trim();
+    const slug = slugifyTag(name);
+    if (!slug || seenTags.has(slug)) continue;
+    seenTags.add(slug);
+    tags.push({ name, needs_review: slug === "lupa" });
+  }
+
+  return {
+    pairCodes,
+    receivableNames,
+    tags,
+    description: rest.trim(),
+    originalDescription: original,
+  };
+}
+
+export interface TagPrefixMovementInput {
+  id: number;
+  user_id?: number;
+  description?: string | null;
+  amount?: number;
+}
+
+export interface TagPrefixUpdate {
+  id: number;
+  user_id?: number;
+  originalDescription: string;
+  description: string;
+  tags: { name: string; needs_review: boolean }[];
+}
+
+export interface TagPrefixMigrationPlan {
+  scanned: number;
+  eligibleMovements: number;
+  skippedPairMovements: number;
+  skippedReceivableMovements: number;
+  unchangedMovements: number;
+  tagLinks: number;
+  uniqueTags: number;
+  lupaMovements: number;
+  totalAmount: number;
+  updates: TagPrefixUpdate[];
+}
+
+/**
+ * Plans the Phase 3 bracket-prefix migration. Pair and receivable prefixes are left untouched.
+ */
+export function planTagPrefixMigration(movements: TagPrefixMovementInput[]): TagPrefixMigrationPlan {
+  const plan: TagPrefixMigrationPlan = {
+    scanned: movements.length,
+    eligibleMovements: 0,
+    skippedPairMovements: 0,
+    skippedReceivableMovements: 0,
+    unchangedMovements: 0,
+    tagLinks: 0,
+    uniqueTags: 0,
+    lupaMovements: 0,
+    totalAmount: 0,
+    updates: [],
+  };
+  const uniqueTags = new Set<string>();
+
+  for (const m of movements) {
+    if (!m.description || !m.description.trimStart().startsWith("[")) {
+      plan.unchangedMovements += 1;
+      continue;
+    }
+    const parsed = parseBracketPrefixes(m.description);
+    if (parsed.pairCodes.length > 0 || parsed.receivableNames.length > 0) {
+      if (parsed.pairCodes.length > 0) plan.skippedPairMovements += 1;
+      if (parsed.receivableNames.length > 0) plan.skippedReceivableMovements += 1;
+      continue;
+    }
+    if (!parsed.tags.length) {
+      plan.unchangedMovements += 1;
+      continue;
+    }
+    plan.eligibleMovements += 1;
+    plan.tagLinks += parsed.tags.length;
+    plan.totalAmount += Number(m.amount || 0);
+    if (parsed.tags.some((t) => t.needs_review)) plan.lupaMovements += 1;
+    for (const t of parsed.tags) uniqueTags.add(slugifyTag(t.name));
+    plan.updates.push({
+      id: m.id,
+      user_id: m.user_id,
+      originalDescription: parsed.originalDescription,
+      description: parsed.description,
+      tags: parsed.tags,
+    });
+  }
+  plan.uniqueTags = uniqueTags.size;
+  return plan;
+}
+
 export interface Movement {
   id?: number;
   src_kind: string | null;
@@ -589,4 +735,102 @@ export function cashFlowProof(
     balanced: difference === 0,
     terms,
   };
+}
+
+export interface TagInfo {
+  id: number;
+  name: string;
+  slug: string;
+  needs_review: number;
+  archived_at?: string | null;
+}
+
+export interface MovementTagLink {
+  movement_id: number;
+  tag_id: number;
+}
+
+export interface TagKindStatLine {
+  kind: MovementKind;
+  label: string;
+  count: number;
+  total: number;
+}
+
+export interface TagStatLine {
+  id: number;
+  name: string;
+  slug: string;
+  needs_review: number;
+  count: number;
+  total: number;
+  byKind: TagKindStatLine[];
+}
+
+export interface StatsByTagResult {
+  period: string;
+  tags: TagStatLine[];
+}
+
+/**
+ * Aggregates posted movements per tag and kind for a month ('YYYY-MM') or 'all'.
+ */
+export function statsByTag(
+  movements: Movement[],
+  categories: CategoryInfo[],
+  links: MovementTagLink[],
+  tags: TagInfo[],
+  period: string
+): StatsByTagResult {
+  const catMap = new Map<number, CategoryInfo>();
+  for (const c of categories) catMap.set(c.id, c);
+  const linksByMovement = new Map<number, number[]>();
+  for (const link of links) {
+    const list = linksByMovement.get(link.movement_id) ?? [];
+    list.push(link.tag_id);
+    linksByMovement.set(link.movement_id, list);
+  }
+  const entries = new Map<number, { count: number; total: number; byKind: Map<MovementKind, { count: number; total: number }> }>();
+
+  for (const m of movements) {
+    if (m.status === "pending") continue;
+    if (period !== "all" && !m.date.startsWith(period)) continue;
+    const tagIds = linksByMovement.get(m.id ?? -1);
+    if (!tagIds || !tagIds.length) continue;
+    const kind = resolveKind(m, catMap);
+    for (const tagId of tagIds) {
+      const entry = entries.get(tagId) ?? { count: 0, total: 0, byKind: new Map() };
+      entry.count += 1;
+      entry.total += m.amount;
+      const k = entry.byKind.get(kind) ?? { count: 0, total: 0 };
+      k.count += 1;
+      k.total += m.amount;
+      entry.byKind.set(kind, k);
+      entries.set(tagId, entry);
+    }
+  }
+
+  const out: TagStatLine[] = tags.map((tag) => {
+    const entry = entries.get(tag.id);
+    const byKind: TagKindStatLine[] = [];
+    if (entry) {
+      for (const k of MOVEMENT_KINDS) {
+        const v = entry.byKind.get(k);
+        if (!v) continue;
+        byKind.push({ kind: k, label: KIND_META[k].label, count: v.count, total: v.total });
+      }
+    }
+    return {
+      id: tag.id,
+      name: tag.name,
+      slug: tag.slug,
+      needs_review: tag.needs_review,
+      count: entry?.count ?? 0,
+      total: entry?.total ?? 0,
+      byKind,
+    };
+  });
+
+  out.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  return { period, tags: out };
 }

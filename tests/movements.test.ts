@@ -49,6 +49,7 @@ describe('movements route', () => {
         kind: 'uncategorized',
         status: 'posted',
         label: '? Belum jelas',
+        tags: [],
       },
     ]);
     const sql = (db as any).prepare.mock.calls.map((c: any) => c[0]).join('\n');

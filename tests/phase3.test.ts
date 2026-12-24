@@ -80,6 +80,8 @@ function setupDb() {
     "0004_drop_legacy_ledgers.sql",
     "0005_movement_kind.sql",
     "0006_tags.sql",
+    "0007_phase2_data_safety.sql",
+    "0008_phase4_pairs_debts_scope.sql",
   ]) {
     sqlite.exec(readFileSync(resolve(process.cwd(), "db/migrations", file), "utf8"));
   }

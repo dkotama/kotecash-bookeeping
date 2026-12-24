@@ -109,6 +109,8 @@ export interface KindCategoryInput {
   category_id?: number | null;
   category_type?: string | null;
   description?: string | null;
+  pair_id?: number | null;
+  debt_id?: number | null;
 }
 
 export type KindCategoryError = { error: string; code: string; field: string };
@@ -243,13 +245,63 @@ export function validateKindCategory(
     }
   }
 
-  if (["pair", "passthrough", "debt"].includes(kind)) {
-    return {
-      ok: false,
-      error: "Jenis gerakan ini belum didukung.",
-      code: "kind_not_supported",
-      field: "kind",
-    };
+  if (kind === "pair" || kind === "passthrough") {
+    const outsideIn = src === null && dst === "wallet";
+    const outsideOut = src === "wallet" && dst === null;
+    if (!outsideIn && !outsideOut) {
+      return {
+        ok: false,
+        error: "Gerakan pasangan harus dari luar ke dompet atau dari dompet ke luar.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+    if (!input.pair_id) {
+      return {
+        ok: false,
+        error: "Pasangan wajib dipilih.",
+        code: "pair_id_required",
+        field: "pair_id",
+      };
+    }
+    if (hasCat && catType !== "neutral") {
+      return {
+        ok: false,
+        error: "Gerakan pasangan tidak memakai kategori.",
+        code: "category_not_allowed",
+        field: "category_id",
+      };
+    }
+  }
+
+  if (kind === "debt") {
+    const isDebt = (k: string | null) => k === "receivable" || k === "payable";
+    const validStructure =
+      (src === "wallet" && isDebt(dst)) || (isDebt(src) && dst === "wallet");
+    if (!validStructure) {
+      return {
+        ok: false,
+        error: "Gerakan utang harus antara dompet dan akun utang atau piutang.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+    if (!input.debt_id) {
+      return {
+        ok: false,
+        error: "Utang atau piutang wajib dipilih.",
+        code: "debt_id_required",
+        field: "debt_id",
+      };
+    }
+    if (hasCat) {
+      return {
+        ok: false,
+        error: "Gerakan utang tidak memakai kategori.",
+        code: "category_not_allowed",
+        field: "category_id",
+      };
+    }
   }
 
   return { ok: true };
@@ -277,6 +329,12 @@ export function classifyMovement(input: ClassifyInput): MovementKind {
     ((src === "deposit" || src === "portfolio") && dst === "wallet")
   ) {
     return "investment";
+  }
+  if (
+    (src === "wallet" && (dst === "receivable" || dst === "payable")) ||
+    ((src === "receivable" || src === "payable") && dst === "wallet")
+  ) {
+    return "debt";
   }
 
   if (src === null && catType === "income") return "income";
@@ -458,6 +516,165 @@ export function planTagPrefixMigration(movements: TagPrefixMovementInput[]): Tag
   return plan;
 }
 
+export interface BracketPrefixDryRunMovementInput {
+  id: number;
+  description?: string | null;
+  amount?: number;
+  src_kind?: string | null;
+  dst_kind?: string | null;
+  category_name?: string | null;
+}
+
+export interface DryRunPairGroup {
+  code: string;
+  pair_type: "reimburse" | "subscription";
+  certainty: "sure" | "unsure";
+  count: number;
+  total_amount: number;
+  expected_in: number;
+  expected_out: number;
+  movement_ids: number[];
+}
+
+export interface DryRunReceivable {
+  person_name: string;
+  count: number;
+  total_lent: number;
+  total_repaid: number;
+  movement_ids: number[];
+}
+
+export interface BracketPrefixDryRunPlan {
+  scanned: number;
+  pair_groups: DryRunPairGroup[];
+  pair_movement_count: number;
+  pair_total_amount: number;
+  lupa_movement_count: number;
+  lupa_total_amount: number;
+  lupa_tag_name: string;
+  lupa_needs_review: boolean;
+  receivables: DryRunReceivable[];
+  receivable_movement_count: number;
+  receivable_total_amount: number;
+  tag_movement_count: number;
+  tag_link_count: number;
+  unique_tags: number;
+  tag_total_amount: number;
+  unchanged_movement_count: number;
+  grand_total_amount: number;
+}
+
+/**
+ * Read-only plan for the bracket-prefix dry run: pairs first (no tag), then receivables,
+ * then tags (LUPA goes to the review queue). Prints counts and totals only.
+ */
+export function planBracketPrefixDryRun(
+  movements: BracketPrefixDryRunMovementInput[]
+): BracketPrefixDryRunPlan {
+  const pairMap = new Map<string, DryRunPairGroup>();
+  const recvMap = new Map<string, DryRunReceivable>();
+  const uniqueTags = new Set<string>();
+  let pairMovementCount = 0;
+  let pairTotal = 0;
+  let lupaCount = 0;
+  let lupaTotal = 0;
+  let receivableMovementCount = 0;
+  let receivableTotal = 0;
+  let tagMovementCount = 0;
+  let tagLinkCount = 0;
+  let tagTotal = 0;
+  let unchanged = 0;
+  let grandTotal = 0;
+
+  for (const m of movements) {
+    const amount = Number(m.amount || 0);
+    grandTotal += amount;
+    if (!m.description || !m.description.trimStart().startsWith("[")) {
+      unchanged += 1;
+      continue;
+    }
+    const parsed = parseBracketPrefixes(m.description);
+    if (parsed.pairCodes.length > 0) {
+      const code = parsed.pairCodes[0];
+      const pairType: "reimburse" | "subscription" =
+        String(m.category_name || "").toLowerCase() === "subscription" ? "subscription" : "reimburse";
+      const group = pairMap.get(code) ?? {
+        code,
+        pair_type: pairType,
+        certainty: code.endsWith("-MEI") ? "unsure" : "sure",
+        count: 0,
+        total_amount: 0,
+        expected_in: 0,
+        expected_out: 0,
+        movement_ids: [],
+      };
+      group.count += 1;
+      group.total_amount += amount;
+      if (m.dst_kind === "wallet") group.expected_in += amount;
+      if (m.src_kind === "wallet") group.expected_out += amount;
+      group.movement_ids.push(m.id);
+      pairMap.set(code, group);
+      pairMovementCount += 1;
+      pairTotal += amount;
+      continue;
+    }
+    if (parsed.receivableNames.length > 0) {
+      const person = parsed.receivableNames[0];
+      const recv = recvMap.get(person) ?? {
+        person_name: person,
+        count: 0,
+        total_lent: 0,
+        total_repaid: 0,
+        movement_ids: [],
+      };
+      recv.count += 1;
+      if (m.src_kind === "wallet") recv.total_lent += amount;
+      if (m.dst_kind === "wallet") recv.total_repaid += amount;
+      recv.movement_ids.push(m.id);
+      recvMap.set(person, recv);
+      receivableMovementCount += 1;
+      receivableTotal += amount;
+      continue;
+    }
+    if (!parsed.tags.length) {
+      unchanged += 1;
+      continue;
+    }
+    for (const t of parsed.tags) {
+      const slug = slugifyTag(t.name);
+      uniqueTags.add(slug);
+      if (slug === "lupa") {
+        lupaCount += 1;
+        lupaTotal += amount;
+      } else {
+        tagLinkCount += 1;
+      }
+    }
+    tagMovementCount += 1;
+    tagTotal += amount;
+  }
+
+  return {
+    scanned: movements.length,
+    pair_groups: Array.from(pairMap.values()).sort((a, b) => a.code.localeCompare(b.code)),
+    pair_movement_count: pairMovementCount,
+    pair_total_amount: pairTotal,
+    lupa_movement_count: lupaCount,
+    lupa_total_amount: lupaTotal,
+    lupa_tag_name: "LUPA",
+    lupa_needs_review: true,
+    receivables: Array.from(recvMap.values()).sort((a, b) => a.person_name.localeCompare(b.person_name)),
+    receivable_movement_count: receivableMovementCount,
+    receivable_total_amount: receivableTotal,
+    tag_movement_count: tagMovementCount,
+    tag_link_count: tagLinkCount,
+    unique_tags: uniqueTags.size,
+    tag_total_amount: tagTotal,
+    unchanged_movement_count: unchanged,
+    grand_total_amount: grandTotal,
+  };
+}
+
 export interface Movement {
   id?: number;
   src_kind: string | null;
@@ -469,6 +686,83 @@ export interface Movement {
   category_id?: number | null;
   kind?: MovementKind | string;
   status?: string;
+  pair_id?: number | null;
+  debt_id?: number | null;
+  scope?: string | null;
+  effective_scope?: string;
+  description?: string | null;
+}
+
+export type MovementScope = "personal" | "sidejob";
+
+/** Effective scope: explicit movement scope, then category default, then personal. */
+export function effectiveScope(
+  movement: { scope?: string | null },
+  category?: { default_scope?: string | null } | null
+): MovementScope {
+  if (movement.scope === "personal" || movement.scope === "sidejob") return movement.scope;
+  if (category?.default_scope === "sidejob") return "sidejob";
+  return "personal";
+}
+
+export function filterMovementsByScope<T extends { scope?: string | null; category_id?: number | null }>(
+  movements: T[],
+  categories: CategoryInfo[],
+  scope: string
+): T[] {
+  const catMap = new Map<number, CategoryInfo>();
+  for (const c of categories) catMap.set(c.id, c);
+  return movements.filter((m) => {
+    const cat = m.category_id != null ? catMap.get(m.category_id) ?? null : null;
+    return effectiveScope(m, cat) === scope;
+  });
+}
+
+export interface PairAmountInput {
+  amount: number;
+  src_kind: string | null;
+  dst_kind: string | null;
+  status?: string;
+}
+
+export interface PairResult {
+  actual_in: number;
+  actual_out: number;
+  actual_amount: number;
+  result_type: "cuan" | "boncos" | "impas";
+}
+
+/** Pair money in/out and net result from linked posted movements. */
+export function pairResult(movements: PairAmountInput[]): PairResult {
+  let actual_in = 0;
+  let actual_out = 0;
+  for (const m of movements) {
+    if (m.status === "pending") continue;
+    if (m.dst_kind === "wallet") actual_in += m.amount;
+    if (m.src_kind === "wallet") actual_out += m.amount;
+  }
+  const actual_amount = actual_in - actual_out;
+  return {
+    actual_in,
+    actual_out,
+    actual_amount,
+    result_type: actual_amount > 0 ? "cuan" : actual_amount < 0 ? "boncos" : "impas",
+  };
+}
+
+export interface DebtBalanceInput {
+  amount: number;
+  src_kind: string | null;
+  src_id: number | null;
+  dst_kind: string | null;
+  dst_id: number | null;
+  status?: string;
+}
+
+/** Remaining amount of a person debt or receivable from its linked debt movements. */
+export function debtRemaining(debt: { id: number; direction: string }, movements: DebtBalanceInput[]): number {
+  const kind = debt.direction === "payable" ? "payable" : "receivable";
+  return accountBalance(kind, debt.id, 0, movements as Movement[]);
 }
 
 export interface Snapshot {
@@ -609,7 +903,7 @@ export function newScenario(
   };
 }
 
-const LIABILITY_KINDS = new Set(['cicilan', 'credit_card']);
+const LIABILITY_KINDS = new Set(['cicilan', 'credit_card', 'payable']);
 
 /**
  * Current balance of any account kind EXCEPT portfolio (use portfolioValue for that).
@@ -683,6 +977,7 @@ export interface CategoryInfo {
   id: number;
   name: string;
   type: string;
+  default_scope?: string | null;
 }
 
 export interface KindStatLine {
@@ -797,7 +1092,7 @@ export interface WalletBase {
 }
 
 export interface CashFlowTerm {
-  kind: MovementKind;
+  kind: MovementKind | "write_off";
   label: string;
   inflow: number;
   outflow: number;
@@ -822,7 +1117,8 @@ export function cashFlowProof(
   wallets: WalletBase[],
   movements: Movement[],
   period: string,
-  categories: CategoryInfo[] = []
+  categories: CategoryInfo[] = [],
+  writeOffTotal = 0
 ): CashFlowProofResult {
   const catMap = new Map<number, CategoryInfo>();
   for (const c of categories) catMap.set(c.id, c);
@@ -861,6 +1157,13 @@ export function cashFlowProof(
     termMap.set(kind, prev);
   }
 
+  if (writeOffTotal > 0) {
+    const prev = termMap.get("expense") ?? { inflow: 0, outflow: 0, net: 0 };
+    prev.outflow += writeOffTotal;
+    prev.net -= writeOffTotal;
+    termMap.set("expense", prev);
+  }
+
   const terms: CashFlowTerm[] = [];
   let explainedChange = 0;
   for (const k of MOVEMENT_KINDS) {
@@ -873,6 +1176,16 @@ export function cashFlowProof(
       inflow: entry.inflow,
       outflow: entry.outflow,
       net: entry.net,
+    });
+  }
+  if (writeOffTotal > 0) {
+    explainedChange += writeOffTotal;
+    terms.push({
+      kind: "write_off",
+      label: "Hapus buku (tanpa uang keluar)",
+      inflow: writeOffTotal,
+      outflow: 0,
+      net: writeOffTotal,
     });
   }
 
@@ -888,6 +1201,131 @@ export function cashFlowProof(
     balanced: difference === 0,
     terms,
   };
+}
+
+export interface PairSummaryInput {
+  id: number;
+  code: string;
+  title?: string | null;
+  status: string;
+  closed_at?: string | null;
+  partner_name?: string | null;
+}
+
+export interface PairSummaryItem {
+  id: number;
+  code: string;
+  title: string | null;
+  partner_name: string | null;
+  result_type: "cuan" | "boncos" | "impas";
+  result_amount: number;
+  closed_at: string | null;
+}
+
+export interface PairSummary {
+  count: number;
+  total: number;
+  cuan: number;
+  boncos: number;
+  pairs: PairSummaryItem[];
+}
+
+function periodMatches(dateStr: string | null | undefined, period: string): boolean {
+  if (!period) return true;
+  const d = String(dateStr || "");
+  if (period === "all") return true;
+  if (period.length === 4) return d.startsWith(period);
+  return d.startsWith(period);
+}
+
+/** Net result of closed pairs whose close date falls in the period. */
+export function summarizePairResults(
+  pairs: PairSummaryInput[],
+  movements: Movement[],
+  period: string,
+  scope?: string
+): PairSummary {
+  const byPair = new Map<number, Movement[]>();
+  for (const m of movements) {
+    if (m.pair_id == null) continue;
+    if (scope && m.effective_scope && m.effective_scope !== scope) continue;
+    const list = byPair.get(m.pair_id) ?? [];
+    list.push(m);
+    byPair.set(m.pair_id, list);
+  }
+  const items: PairSummaryItem[] = [];
+  let total = 0;
+  let cuan = 0;
+  let boncos = 0;
+  for (const p of pairs) {
+    if (p.status !== "closed") continue;
+    if (!periodMatches(p.closed_at, period)) continue;
+    const linked = byPair.get(p.id) ?? [];
+    if (scope && linked.length === 0) continue;
+    const result = pairResult(linked);
+    total += result.actual_amount;
+    if (result.actual_amount > 0) cuan += result.actual_amount;
+    if (result.actual_amount < 0) boncos += -result.actual_amount;
+    items.push({
+      id: p.id,
+      code: p.code,
+      title: p.title ?? null,
+      partner_name: p.partner_name ?? null,
+      result_type: result.result_type,
+      result_amount: result.actual_amount,
+      closed_at: p.closed_at ?? null,
+    });
+  }
+  return { count: items.length, total, cuan, boncos, pairs: items };
+}
+
+export interface WriteOffInput {
+  id: number;
+  person_name?: string | null;
+  write_off_at?: string | null;
+  write_off_amount?: number | null;
+  write_off_category_id?: number | null;
+  write_off_category_name?: string | null;
+  write_off_reason?: string | null;
+}
+
+export interface WriteOffItem {
+  debt_id: number;
+  person_name: string;
+  amount: number;
+  category_id: number | null;
+  category_name: string;
+  reason: string;
+  date: string;
+}
+
+export interface WriteOffSummary {
+  count: number;
+  total: number;
+  items: WriteOffItem[];
+}
+
+/** Non-cash expenses from Hapus buku piutang in the period. */
+export function summarizeWriteOffs(debts: WriteOffInput[], period: string): WriteOffSummary {
+  const items: WriteOffItem[] = [];
+  let total = 0;
+  for (const d of debts) {
+    if (!d.write_off_at || !d.write_off_amount) continue;
+    if (!periodMatches(d.write_off_at, period)) continue;
+    const amount = Number(d.write_off_amount || 0);
+    if (amount <= 0) continue;
+    total += amount;
+    items.push({
+      debt_id: d.id,
+      person_name: d.person_name ?? "",
+      amount,
+      category_id: d.write_off_category_id ?? null,
+      category_name: d.write_off_category_name ?? "Lainnya",
+      reason: d.write_off_reason ?? "",
+      date: String(d.write_off_at).slice(0, 10),
+    });
+  }
+  return { count: items.length, total, items };
 }
 
 export interface TagInfo {

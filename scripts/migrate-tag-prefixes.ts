@@ -1,11 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
-  planTagPrefixMigration,
-  slugifyTag,
-  type TagPrefixMigrationPlan,
+  planBracketPrefixDryRun,
+  type BracketPrefixDryRunMovementInput,
+  type BracketPrefixDryRunPlan,
 } from "../src/server/formulas.ts";
 
 const args = process.argv.slice(2);
@@ -13,7 +11,10 @@ if (args.includes("--remote")) {
   console.error("Skrip ini hanya untuk database lokal. Jangan pakai --remote.");
   process.exit(1);
 }
-const apply = args.includes("--apply");
+if (args.includes("--apply")) {
+  console.error("Skrip ini hanya dry run. Apply tidak diizinkan.");
+  process.exit(1);
+}
 const wrangler = resolve(process.cwd(), "node_modules/.bin/wrangler");
 
 function wranglerArgs(extra: string[]): string[] {
@@ -43,85 +44,48 @@ function queryRows(sql: string): any[] {
   return Array.isArray(parsed?.results) ? parsed.results : [];
 }
 
-function sqlString(value: unknown): string {
-  return "'" + String(value ?? "").replace(/'/g, "''") + "'";
-}
-
-function publicCounts(plan: TagPrefixMigrationPlan) {
+function publicPlan(plan: BracketPrefixDryRunPlan) {
   return {
     scanned: plan.scanned,
-    eligible_movements: plan.eligibleMovements,
-    skipped_pair_movements: plan.skippedPairMovements,
-    skipped_receivable_movements: plan.skippedReceivableMovements,
-    unchanged_movements: plan.unchangedMovements,
-    tag_links: plan.tagLinks,
-    unique_tags: plan.uniqueTags,
-    lupa_movements: plan.lupaMovements,
-    total_amount: plan.totalAmount,
+    pair_groups: plan.pair_groups.map((g) => ({
+      code: g.code,
+      pair_type: g.pair_type,
+      certainty: g.certainty,
+      count: g.count,
+      total_amount: g.total_amount,
+      expected_in: g.expected_in,
+      expected_out: g.expected_out,
+    })),
+    pair_movement_count: plan.pair_movement_count,
+    pair_total_amount: plan.pair_total_amount,
+    lupa_movement_count: plan.lupa_movement_count,
+    lupa_total_amount: plan.lupa_total_amount,
+    lupa_tag_name: plan.lupa_tag_name,
+    lupa_needs_review: plan.lupa_needs_review,
+    receivables: plan.receivables.map((r) => ({
+      person_name: r.person_name,
+      count: r.count,
+      total_lent: r.total_lent,
+      total_repaid: r.total_repaid,
+    })),
+    receivable_movement_count: plan.receivable_movement_count,
+    receivable_total_amount: plan.receivable_total_amount,
+    tag_movement_count: plan.tag_movement_count,
+    tag_link_count: plan.tag_link_count,
+    unique_tags: plan.unique_tags,
+    tag_total_amount: plan.tag_total_amount,
+    unchanged_movement_count: plan.unchanged_movement_count,
+    grand_total_amount: plan.grand_total_amount,
   };
 }
 
 const rows = queryRows(
-  "SELECT id, user_id, description, amount FROM movements WHERE description IS NOT NULL ORDER BY id"
-);
-const plan = planTagPrefixMigration(rows);
-const counts = publicCounts(plan);
+  `SELECT m.id, m.user_id, m.description, m.amount, m.src_kind, m.dst_kind, c.name AS category_name
+   FROM movements m
+   LEFT JOIN categories c ON c.id = m.category_id AND c.user_id = m.user_id
+   WHERE m.description IS NOT NULL
+   ORDER BY m.id`
+) as BracketPrefixDryRunMovementInput[];
 
-if (!apply) {
-  console.log(JSON.stringify({ mode: "dry_run", ...counts }, null, 2));
-  process.exit(0);
-}
-
-if (plan.updates.length === 0) {
-  console.log(JSON.stringify({ mode: "apply", ...counts, applied: 0 }, null, 2));
-  process.exit(0);
-}
-
-const beforeJson = JSON.stringify(counts);
-const afterJson = JSON.stringify({ ...counts, applied: plan.updates.length });
-const runRows = queryRows(
-  `INSERT INTO migration_runs (name, before_json, status) VALUES ('tag_prefix_migration', ${sqlString(beforeJson)}, 'running') RETURNING id`
-);
-const runId = Number(runRows[0]?.id);
-if (!Number.isSafeInteger(runId) || runId <= 0) {
-  throw new Error("Gagal membuat migration_runs.");
-}
-const lines: string[] = [];
-
-for (const update of plan.updates) {
-  const uid = update.user_id ?? 1;
-  for (const tag of update.tags) {
-    const slug = slugifyTag(tag.name);
-    const needsReview = tag.needs_review ? 1 : 0;
-    lines.push(
-      `INSERT OR IGNORE INTO tags (user_id, name, slug, needs_review) VALUES (${Number(uid)}, ${sqlString(tag.name)}, ${sqlString(slug)}, ${needsReview});`
-    );
-    lines.push(
-      `INSERT OR IGNORE INTO movement_tags (movement_id, tag_id) SELECT m.id, t.id FROM movements m JOIN tags t ON t.user_id = m.user_id AND t.slug = ${sqlString(slug)} WHERE m.id = ${Number(update.id)} AND m.user_id = ${Number(uid)};`
-    );
-  }
-  const oldJson = JSON.stringify({ description: update.originalDescription });
-  lines.push(
-    `INSERT OR REPLACE INTO migration_backup (run_id, table_name, row_id, old_json) VALUES (${runId}, 'movements', ${Number(update.id)}, ${sqlString(oldJson)});`
-  );
-  lines.push(
-    `UPDATE movements SET description = ${sqlString(update.description)} WHERE id = ${Number(update.id)} AND user_id = ${Number(uid)};`
-  );
-}
-lines.push(
-  `UPDATE migration_runs SET finished_at = datetime('now'), after_json = ${sqlString(afterJson)}, status = 'applied' WHERE id = ${runId};`
-);
-
-const dir = mkdtempSync(join(tmpdir(), "kotecash-tag-prefix-"));
-const file = join(dir, "apply.sql");
-try {
-  writeFileSync(file, lines.join("\n"));
-  execFileSync(wrangler, wranglerArgs(["--file", file]), {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-} finally {
-  rmSync(dir, { recursive: true, force: true });
-}
-console.log(JSON.stringify({ mode: "apply", ...counts, applied: plan.updates.length }, null, 2));
+const plan = planBracketPrefixDryRun(rows);
+console.log(JSON.stringify({ mode: "dry_run", ...publicPlan(plan) }, null, 2));

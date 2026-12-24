@@ -6,10 +6,16 @@ import {
   accountBalance,
   portfolioValue,
   pnl,
+  effectiveScope,
+  filterMovementsByScope,
+  summarizePairResults,
+  summarizeWriteOffs,
   type CategoryInfo,
   type Movement,
   type Snapshot,
   type Earmark,
+  type PairSummaryInput,
+  type WriteOffInput,
 } from "../formulas";
 
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -66,7 +72,8 @@ app.get("/dashboard", async (c: AppContext) => {
     }
   }
 
-  const [wallets, cc, deposits, portfolios, cicilan, mvRes, snapRes, earmarks, catsRes] = await Promise.all([
+  const scope = c.req.query("scope") === "sidejob" ? "sidejob" : "personal";
+  const [wallets, cc, deposits, portfolios, cicilan, mvRes, snapRes, earmarks, catsRes, pairsRes, debtsRes] = await Promise.all([
     c.env.DB.prepare("SELECT id, initial_balance FROM wallets WHERE user_id = ?").bind(uid)
       .all<{ id: number; initial_balance: number }>(),
     c.env.DB.prepare("SELECT id, balance FROM credit_cards WHERE user_id = ?").bind(uid)
@@ -77,15 +84,28 @@ app.get("/dashboard", async (c: AppContext) => {
     c.env.DB.prepare("SELECT id, total_utang, monthly_payment FROM cicilan WHERE user_id = ? AND status = 'active'")
       .bind(uid).all<{ id: number; total_utang: number; monthly_payment: number }>(),
     c.env.DB.prepare(
-      "SELECT src_kind, src_id, dst_kind, dst_id, amount, date, category_id, kind, status FROM movements WHERE user_id = ?"
+      "SELECT src_kind, src_id, dst_kind, dst_id, amount, date, category_id, kind, status, pair_id, debt_id, scope FROM movements WHERE user_id = ?"
     ).bind(uid).all<Movement>(),
     c.env.DB.prepare(
       "SELECT entity_kind, entity_id, amount, recorded_at FROM balance_history WHERE user_id = ? AND entity_kind='portfolio'"
     ).bind(uid).all<Snapshot>(),
     c.env.DB.prepare("SELECT source_type, source_id, goal_id, amount FROM earmarks WHERE user_id = ?")
       .bind(uid).all<Earmark>(),
-    c.env.DB.prepare("SELECT id, name, type FROM categories WHERE user_id = ?")
+    c.env.DB.prepare("SELECT id, name, type, default_scope FROM categories WHERE user_id = ?")
       .bind(uid).all<CategoryInfo>(),
+    c.env.DB.prepare(
+      `SELECT p.id, p.code, p.title, p.status, p.closed_at, pe.name AS partner_name
+       FROM pairs p LEFT JOIN persons pe ON pe.id=p.partner_person_id
+       WHERE p.user_id = ? AND p.status='closed'`
+    ).bind(uid).all<PairSummaryInput>(),
+    c.env.DB.prepare(
+      `SELECT d.id, p.name AS person_name, d.write_off_at, d.write_off_amount,
+              d.write_off_category_id, c.name AS write_off_category_name, d.write_off_reason
+       FROM debts d
+       JOIN persons p ON p.id=d.person_id
+       LEFT JOIN categories c ON c.id=d.write_off_category_id
+       WHERE d.user_id = ? AND d.status='written_off'`
+    ).bind(uid).all<WriteOffInput>(),
   ]);
 
   const mv = mvRes.results;
@@ -113,10 +133,23 @@ app.get("/dashboard", async (c: AppContext) => {
     .reduce((s, e) => s + e.amount, 0);
   const totalFree = totalLiquid - walletEarmarked;
 
-  const { income, expense } = pnl(mv, month, catsRes.results);
-  const interest = mv
+  const cats = catsRes.results;
+  const catMap = new Map<number, CategoryInfo>();
+  for (const cat of cats) catMap.set(cat.id, cat);
+  const allMovements = mv.map((m) => ({
+    ...m,
+    effective_scope: effectiveScope(m, m.category_id != null ? catMap.get(m.category_id) ?? null : null),
+  }));
+  const scopedMv = filterMovementsByScope(allMovements, cats, scope);
+
+  const { income, expense: cashExpense } = pnl(scopedMv, month, cats);
+  const allWriteOffs = summarizeWriteOffs(debtsRes.results, month);
+  const writeOffs = scope === "personal" ? allWriteOffs : { count: 0, total: 0, items: [] };
+  const expense = cashExpense + writeOffs.total;
+  const interest = scopedMv
     .filter((m) => m.status !== "pending" && m.kind === "interest" && (month === "" || m.date.startsWith(month)))
     .reduce((s, m) => s + m.amount, 0);
+  const pairResult = summarizePairResults(pairsRes.results, scopedMv, month, scope);
   const sisa = income - expense;
   const sr = savingsRate(income, expense);
   const dti = dtiRatio(income, totalMonthlyDebt);
@@ -128,6 +161,9 @@ app.get("/dashboard", async (c: AppContext) => {
     interest,
     expense,
     sisa,
+    scope,
+    pairResult,
+    writeOffs,
     totalLiquid,
     totalFree,
     totalEarmarked,

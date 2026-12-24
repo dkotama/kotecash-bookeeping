@@ -70,12 +70,39 @@ export async function resolveKindForPayload(
       category_id: categoryId,
       category_type: catType,
       description: body?.description,
+      pair_id: body?.pair_id ?? null,
+      debt_id: body?.debt_id ?? null,
     });
     if (!check.ok) return check;
     return { ok: true, kind: requested as MovementKind };
   }
 
+  if (body?.pair_id && (srcKind === null || dstKind === null)) {
+    const pairKind = body?.kind === "passthrough" ? "passthrough" : "pair";
+    const catType = await getCategoryType(db, uid, categoryId);
+    const check = validateKindCategory({
+      kind: pairKind,
+      src_kind: srcKind,
+      dst_kind: dstKind,
+      category_id: categoryId,
+      category_type: catType,
+      description: body?.description,
+      pair_id: body?.pair_id ?? null,
+    });
+    if (!check.ok) return check;
+    return { ok: true, kind: pairKind };
+  }
   const kind = await resolveMovementKind(db, uid, srcKind, dstKind, categoryId);
+  if (kind === "debt") {
+    const check = validateKindCategory({
+      kind: "debt",
+      src_kind: srcKind,
+      dst_kind: dstKind,
+      category_id: categoryId,
+      debt_id: body?.debt_id ?? null,
+    });
+    if (!check.ok) return check;
+  }
   return { ok: true, kind };
 }
 

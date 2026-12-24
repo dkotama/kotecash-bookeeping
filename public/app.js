@@ -13,6 +13,8 @@ var M = {
   budgets: [], expenseCats: [], incomeCats: [],
   recurring: [], recurringWarnings: [], stats: null, statsPeriod: "", ledgerKindFilter: "",
   tags: [], tagStats: [], ledgerTagFilter: "",
+  pairs: [], pairInbox: [], pairResult: null, debts: [], persons: [],
+  categories: [], dashScope: "personal", statsScope: "personal", writeOffs: null,
 };
 
 var KIND_META = {
@@ -124,19 +126,24 @@ async function loadAll() {
   if (!M.statsPeriod) M.statsPeriod = curMonth();
   try { await api("/api/recurring/sweep", { method: "POST" }); } catch (e) {}
   var statsUrl = M.statsPeriod === "all" ? "/api/stats?period=all" : "/api/stats?month=" + encodeURIComponent(M.statsPeriod);
+  statsUrl += (statsUrl.indexOf("?") >= 0 ? "&" : "?") + "scope=" + encodeURIComponent(M.statsScope || "personal");
+  var dashUrl = "/api/dashboard?period=" + dashPeriod + "&scope=" + encodeURIComponent(M.dashScope || "personal");
   var data = await Promise.all([
     api("/api/categories"), api("/api/wallets"), api("/api/credit-cards"),
     api("/api/deposits"), api("/api/portfolios"), api("/api/cicilan"),
     api("/api/goals"), api("/api/budgets"), api("/api/movements"),
-    api("/api/dashboard?period=" + dashPeriod), api("/api/net-worth"), api("/api/recurring"),
+    api(dashUrl), api("/api/net-worth"), api("/api/recurring"),
     api(statsUrl), api("/api/tags"), api("/api/stats/tags?period=all"),
-    api("/api/recurring/warnings"),
+    api("/api/recurring/warnings"), api("/api/pairs"), api("/api/pairs/inbox"),
+    api("/api/debts"), api("/api/persons"),
   ]);
   var cats = data[0], wallets = data[1], ccs = data[2], deps = data[3],
     ports = data[4], cics = data[5], goals = data[6], buds = data[7],
     txns = data[8], dash = data[9], nw = data[10], recur = data[11],
     stats = data[12], tags = data[13], tagStats = data[14], warnings = data[15];
+  var pairs = data[16], inbox = data[17], debts = data[18], persons = data[19];
 
+  M.categories = cats;
   cats.forEach(function (c) { CATMAP[c.name] = c.id; });
   M.expenseCats = cats.filter(function (c) { return c.type === "expense"; }).map(function (c) { return c.name; });
   M.incomeCats = cats.filter(function (c) { return c.type === "income"; }).map(function (c) { return c.name; });
@@ -195,6 +202,8 @@ async function loadAll() {
       method: t.payment_method, type: k, kind: k, label: lbl, status: t.status || "posted",
       category_id: t.category_id, src_kind: t.src_kind, src_id: t.src_id,
       dst_kind: t.dst_kind, dst_id: t.dst_id, recurring_id: t.recurring_id, tags: t.tags || [],
+      pair_id: t.pair_id, debt_id: t.debt_id, scope: t.scope || null,
+      effective_scope: t.effective_scope || ((t.scope === "sidejob") ? "sidejob" : "personal"),
     };
   });
 
@@ -204,8 +213,17 @@ async function loadAll() {
   M.tagStats = (tagStats && tagStats.tags) || [];
   M.recurringWarnings = (warnings && warnings.warnings) || [];
 
+  M.pairs = pairs || [];
+  M.pairInbox = (inbox && inbox.items) || [];
+  M.debts = debts || [];
+  M.persons = persons || [];
+
   M.stats = stats;
   M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
+  M.pairResult = dash.pairResult || { count: 0, total: 0, cuan: 0, boncos: 0, pairs: [] };
+  M.writeOffs = dash.writeOffs || { count: 0, total: 0, items: [] };
+  M.dashScope = dash.scope || "personal";
+  M.statsScope = stats.scope || "personal";
   M.savingsRate = dash.savingsRate; M.dti = dash.dti;
   M._dashPeriodLabel = dash.periodLabel || dash.period;
 
@@ -299,6 +317,8 @@ function renderPage(id) {
     case "stats": return renderStats();
     case "categories": return renderCategories();
     case "tags": return renderTags();
+    case "pairs": return renderPairs();
+    case "debts": return renderDebts();
     case "budgets": return renderBudgets();
     case "cicilan": return renderCicilan();
     case "recurring": return renderRecurring();
@@ -346,12 +366,24 @@ async function switchDashPeriod(period) {
   if (!c) return;
   c.innerHTML = '<p style="color:var(--c-sub);padding:20px;">Loading…</p>';
   try {
-    var dash = await api("/api/dashboard?period=" + period);
+    var dash = await api("/api/dashboard?period=" + period + "&scope=" + encodeURIComponent(M.dashScope || "personal"));
     M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
     M.savingsRate = dash.savingsRate; M.dti = dash.dti;
+    M.pairResult = dash.pairResult || { count: 0, total: 0, cuan: 0, boncos: 0, pairs: [] };
+    M.writeOffs = dash.writeOffs || { count: 0, total: 0, items: [] };
     M._dashPeriodLabel = dash.periodLabel || period;
   } catch (e) { return; }
   navigate("dashboard", false);
+}
+
+async function setDashScope(scope) {
+  M.dashScope = scope;
+  await reload("dashboard");
+}
+
+async function setStatsScope(scope) {
+  M.statsScope = scope;
+  await reload("stats");
 }
 
 function changeStatsRange(range) {
@@ -477,6 +509,20 @@ function renderDashboard() {
     }).join("") +
     "</div>";
 
+  var scopeTabs = '<div class="flex gap-1.5 mb-3">' + ["personal", "sidejob"].map(function (sc) {
+    var active = (M.dashScope || "personal") === sc;
+    var lbl = sc === "sidejob" ? "Sidejob" : "Personal";
+    return '<button onclick="setDashScope(\'' + sc + '\')" class="px-3 min-h-[44px] text-xs font-semibold rounded-custom ' +
+      (active ? 'bg-c-primary text-white' : 'text-c-sub bg-[rgba(53,88,114,0.04)]') + '">' + lbl + '</button>';
+  }).join("") + '</div>';
+  var pr = M.pairResult || { count: 0, total: 0, cuan: 0, boncos: 0 };
+  var prLabel = pr.total > 0 ? "Cuan Rp" + fmt(pr.total) : pr.total < 0 ? "Boncos Rp" + fmt(Math.abs(pr.total)) : "Rp0";
+  var prColor = pr.total > 0 ? "text-c-success" : pr.total < 0 ? "text-c-danger" : "";
+  var pairResultLine = '<div class="card p-3 mb-4 flex items-center justify-between gap-2 flex-wrap">' +
+    '<div><div class="text-xs font-semibold" style="color:var(--c-ink);">Hasil pasangan</div>' +
+    '<div class="text-[10px]" style="color:var(--c-sub);">' + pr.count + ' pasangan ditutup, bruto tidak dihitung</div></div>' +
+    '<div class="mono text-sm font-bold ' + prColor + '">' + prLabel + '</div></div>';
+
   var showBudgets = dashPeriod === "this_month" || dashPeriod === "last_month";
   var periodInfoText = M._dashPeriodLabel ? "Showing " + M._dashPeriodLabel : "Your financial snapshot";
   if (dashPeriod === "last_month" && M.income === 0 && M.expense === 0) {
@@ -486,7 +532,8 @@ function renderDashboard() {
   }
 
   return (
-    '<div class="flex items-center justify-between"><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Dashboard</h1></div>' +
+    '<div class="flex items-center justify-between flex-wrap gap-2"><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Dashboard</h1></div>' +
+    scopeTabs +
     pillsHTML +
     '<div class="mb-4"><p class="page-subtitle" style="margin-bottom:0;font-style:italic;">' + periodInfoText + '</p></div>' +
     '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">' +
@@ -494,6 +541,7 @@ function renderDashboard() {
       '<div onclick="navigate(\'ledger\', true)" style="cursor:pointer;" class="card p-4 min-w-0 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Expense</span><i data-lucide="chevron-right" class="w-3.5 h-3.5" style="color:var(--c-sub);"></i></div><div class="text-base sm:text-lg font-bold mono break-words" style="color:var(--c-danger);">Rp' + fmt(M.expense) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">' + (M.income > 0 ? pct(M.expense / M.income) : "0%") + ' of income</div></div>' +
       '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Sisa</div><div class="text-base sm:text-lg font-bold mono break-words ' + (M.net >= 0 ? "text-c-success" : "text-c-danger") + '">' + (M.net < 0 ? "−" : "") + "Rp" + fmt(Math.abs(M.net)) + '</div><div class="text-[11px] mt-0.5" style="color:var(--c-sub);">income − expense</div></div>' +
     "</div>" +
+    pairResultLine +
     '<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">' +
       '<div onclick="navigate(\'wallets\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="wallet" class="w-3.5 h-3.5" style="color:var(--c-focus);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">Liquid</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalLiquid) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.wallets.length + ' wallets</div><div class="flex gap-2 mt-2 pt-2 text-[9px]" style="border-top:1px solid var(--c-border);"><div><span style="color:var(--c-sub);">Free </span><span class="mono font-medium ' + (totalFree >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(totalFree) + '</span></div><div><span style="color:var(--c-sub);">Earmarked </span><span class="mono font-medium" style="color:var(--c-focus);">Rp' + fmt(totalEarmarked) + "</span></div></div></div>" +
       '<div onclick="navigate(\'creditcard\', true)" style="cursor:pointer;" class="card p-4 transition-all duration-150 hover:shadow-md hover:border-[rgba(53,88,114,0.2)]"><div class="flex items-center justify-between gap-1.5 mb-2"><div class="flex items-center gap-1.5"><i data-lucide="credit-card" class="w-3.5 h-3.5" style="color:var(--c-danger);"></i><span class="text-[10px] uppercase tracking-wide" style="color:var(--c-sub);">CC Debt</span></div><i data-lucide="chevron-right" class="w-3 h-3" style="color:var(--c-sub);"></i></div><div class="text-lg font-bold mono" style="color:var(--c-danger);">Rp' + fmt(totalCC) + '</div><div class="text-[9px] mt-0.5" style="color:var(--c-sub);">' + M.creditCards.length + " cards</div></div>" +
@@ -661,6 +709,7 @@ function availableMonthsForStats() {
 async function changeStatsPeriod(val) {
   M.statsPeriod = val;
   var url = val === "all" ? "/api/stats?period=all" : "/api/stats?month=" + encodeURIComponent(val);
+  url += "&scope=" + encodeURIComponent(M.statsScope || "personal");
   try {
     M.stats = await api(url);
     navigate("stats", false);
@@ -673,6 +722,33 @@ function renderStats() {
   var periodOpts = months.map(function (m) {
     return '<option value="' + m + '" ' + (st.period === m ? "selected" : "") + ">" + m + "</option>";
   }).join("") + '<option value="all" ' + (st.period === "all" ? "selected" : "") + ">Semua Waktu</option>";
+
+  var scopeTabs = '<div class="flex gap-1.5 mb-3">' + ["personal", "sidejob"].map(function (sc) {
+    var active = (M.statsScope || st.scope || "personal") === sc;
+    var lbl = sc === "sidejob" ? "Sidejob" : "Personal";
+    return '<button onclick="setStatsScope(\'' + sc + '\')" class="px-3 min-h-[44px] text-xs font-semibold rounded-custom ' +
+      (active ? 'bg-c-primary text-white' : 'text-c-sub bg-[rgba(53,88,114,0.04)]') + '">' + lbl + '</button>';
+  }).join("") + '</div>';
+  var pr = st.pairResult || { count: 0, total: 0, cuan: 0, boncos: 0, pairs: [] };
+  var prLabel = pr.total > 0 ? "Cuan Rp" + fmt(pr.total) : pr.total < 0 ? "Boncos Rp" + fmt(Math.abs(pr.total)) : "Rp0";
+  var prColor = pr.total > 0 ? "text-c-success" : pr.total < 0 ? "text-c-danger" : "";
+  var pairCard = '<div class="card p-4 mb-4 flex items-center justify-between gap-2 flex-wrap">' +
+    '<div><div class="text-sm font-semibold" style="color:var(--c-ink);">Hasil pasangan</div>' +
+    '<div class="text-xs" style="color:var(--c-sub);">' + pr.count + ' pasangan ditutup · Cuan Rp' + fmt(pr.cuan) + ' · Boncos Rp' + fmt(pr.boncos) + '</div></div>' +
+    '<div class="mono text-base font-bold ' + prColor + '">' + prLabel + '</div></div>';
+  var wo = st.writeOffs || { count: 0, total: 0, items: [] };
+  var statsSummary = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">' +
+    '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Pemasukan</div><div class="mono text-base font-bold break-words" style="color:var(--c-success);">Rp' + fmt(st.income) + '</div></div>' +
+    '<div class="card p-4 min-w-0"><div class="text-[10px] uppercase tracking-wide mb-1" style="color:var(--c-sub);">Pengeluaran</div><div class="mono text-base font-bold break-words" style="color:var(--c-danger);">Rp' + fmt(st.expense) + '</div></div>' +
+    '</div>';
+  var writeOffCard = wo.items && wo.items.length ? '<div class="card p-4 mb-4">' +
+    '<div class="text-sm font-semibold mb-2" style="color:var(--c-ink);">Hapus buku</div>' +
+    wo.items.map(function (w) {
+      return '<div class="flex items-center justify-between gap-2 text-xs py-1.5 flex-wrap" style="border-bottom:1px solid var(--c-border);">' +
+        '<span style="color:var(--c-ink);">' + esc(w.person_name) + ' · ' + esc(w.category_name) + '</span>' +
+        '<span class="mono font-medium" style="color:var(--c-danger);">Rp' + fmt(w.amount) + '</span>' +
+        '<span class="w-full text-[11px]" style="color:var(--c-sub);">' + esc(w.reason) + '</span></div>';
+    }).join("") + '</div>' : '';
 
   var uncat = st.uncategorized || { count: 0, total: 0 };
   var uncatBox =
@@ -736,6 +812,9 @@ function renderStats() {
     '<p class="page-subtitle" style="margin-bottom:0;">Pemasukan, pengeluaran, dan arus kas per jenis</p></div>' +
     '<select id="statsPeriod" class="select select-sm min-h-[44px] bg-white text-sm" style="border-color: var(--c-focus);" onchange="changeStatsPeriod(this.value)">' + periodOpts + "</select>" +
   "</div>" +
+  scopeTabs +
+  statsSummary +
+  pairCard + writeOffCard +
   uncatBox +
   '<div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">' +
     '<div class="card p-5 min-w-0"><div class="flex flex-wrap items-center justify-between gap-2 mb-2"><div class="section-title" style="margin:0;">Income vs Expense</div><select class="select select-xs bg-white border-c-focus max-w-full" onchange="changeStatsRange(this.value)">' + rangeOpts + '</select></div><div style="height:260px"><canvas id="chartIncomeExpense"></canvas></div></div>' +
@@ -880,7 +959,15 @@ function initStatsCharts() {
 /* ── CATEGORIES ── */
 function renderCategories() {
   function row(name, id) {
-    return '<div class="flex items-center justify-between py-2.5 px-2 rounded-lg hover:bg-c-bg text-sm"><span>' + esc(name) + '</span><button class="p-2" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')" aria-label="Delete category"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>';
+    var cat = (M.categories || []).find(function (c) { return c.id === id; }) || {};
+    var sc = cat.default_scope === "sidejob" ? "sidejob" : "personal";
+    return '<div class="flex items-center justify-between gap-2 py-2.5 px-2 rounded-lg hover:bg-c-bg text-sm flex-wrap"><span class="min-w-0 truncate">' + esc(name) + '</span>' +
+      '<div class="flex items-center gap-1 flex-shrink-0">' +
+      '<select class="select select-xs bg-white text-[11px]" style="border-color:var(--c-focus);" onchange="updateCategoryScope(' + id + ', this.value)" aria-label="Scope kategori">' +
+        '<option value="personal"' + (sc === "personal" ? " selected" : "") + '>Personal</option>' +
+        '<option value="sidejob"' + (sc === "sidejob" ? " selected" : "") + '>Sidejob</option>' +
+      '</select>' +
+      '<button class="p-2" style="color:var(--c-sub);" onclick="deleteCategory(' + id + ')" aria-label="Delete category"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div></div>';
   }
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Categories</h1>' +
     '<p class="page-subtitle">Manage your income and expense categories</p>' +
@@ -891,6 +978,15 @@ function renderCategories() {
     "</div>";
 }
 function catIdByName(name) { return CATMAP[name]; }
+async function updateCategoryScope(id, scope) {
+  var cat = (M.categories || []).find(function (c) { return c.id === id; });
+  if (!cat) return;
+  try {
+    await api("/api/categories/" + id, { method: "PUT", body: { name: cat.name, type: cat.type, is_debt_service: !!cat.is_debt_service, default_scope: scope } });
+    await reload("categories");
+    toast("Scope kategori tersimpan");
+  } catch (e) { toast(e.message, true); }
+}
 
 /* ── BUDGETS ── */
 function renderBudgets() {
@@ -1353,12 +1449,22 @@ function updateMovementFormFields() {
   var catEl = document.getElementById("mfCat");
   var adjWrap = document.getElementById("mfAdjWrap");
   var adjEl = document.getElementById("mfAdjDir");
+  var pairDirWrap = document.getElementById("mfPairDirWrap");
+  var pairDirEl = document.getElementById("mfPairDir");
+  var pairWrap = document.getElementById("mfPairWrap");
+  var debtWrap = document.getElementById("mfDebtWrap");
   var isAdj = t === "adjustment";
   var isInterest = t === "interest";
-  var dir = adjEl ? adjEl.value : "in";
+  var isPair = t === "pair" || t === "passthrough";
+  var isDebt = t === "debt";
+  var dir = isPair || isDebt ? (pairDirEl ? pairDirEl.value : "out") : (adjEl ? adjEl.value : "in");
+  var isDirMode = isAdj || isPair || isDebt;
   if (adjWrap) adjWrap.style.display = isAdj ? "block" : "none";
-  if (srcWrap) srcWrap.style.display = (t === "expense" || t === "transfer" || (isAdj && dir === "out")) ? "block" : "none";
-  if (dstWrap) dstWrap.style.display = (t === "income" || t === "transfer" || isInterest || (isAdj && dir === "in")) ? "block" : "none";
+  if (pairDirWrap) pairDirWrap.style.display = (isPair || isDebt) ? "block" : "none";
+  if (pairWrap) pairWrap.style.display = isPair ? "block" : "none";
+  if (debtWrap) debtWrap.style.display = isDebt ? "block" : "none";
+  if (srcWrap) srcWrap.style.display = (t === "expense" || t === "transfer" || (isDirMode && dir === "out")) ? "block" : "none";
+  if (dstWrap) dstWrap.style.display = (t === "income" || t === "transfer" || isInterest || (isDirMode && dir === "in")) ? "block" : "none";
   if (catWrap) catWrap.style.display = (t === "income" || t === "expense" || isInterest) ? "block" : "none";
   if (catEl && (t === "income" || t === "expense" || isInterest)) {
     var list = t === "expense" ? M.expenseCats : M.incomeCats;
@@ -1375,7 +1481,7 @@ function updateMovementFormFields() {
 function showAddTransaction(editId) {
   var t = editId ? M.txns.find(function (x) { return x.id === editId; }) : null;
   var initType = "expense";
-  var knownTypes = ["expense", "income", "transfer", "adjustment", "interest"];
+  var knownTypes = ["expense", "income", "transfer", "adjustment", "interest", "pair", "passthrough", "debt"];
   if (t) {
     if (knownTypes.indexOf(t.kind) !== -1) initType = t.kind;
     else if (t.dst_kind && !t.src_kind) initType = "income";
@@ -1398,6 +1504,17 @@ function showAddTransaction(editId) {
     var selAttr = t && t.dst_kind === "wallet" && t.dst_id === w.id ? "selected" : "";
     return '<option value="wallet:' + w.id + '" ' + selAttr + ">" + esc(w.name) + "</option>";
   }).join("");
+  var pairOpts = M.pairs.filter(function (p) { return p.status === "open"; }).map(function (p) {
+    var selAttr = t && t.pair_id === p.id ? " selected" : "";
+    return '<option value="' + p.id + '"' + selAttr + ">" + esc(p.code + (p.title ? " · " + p.title : "")) + "</option>";
+  }).join("");
+  var debtOpts = M.debts.filter(function (d) { return d.status === "open"; }).map(function (d) {
+    var selAttr = t && t.debt_id === d.id ? " selected" : "";
+    var lbl = (d.direction === "receivable" ? "Piutang " : "Utang ") + (d.person_name || "");
+    return '<option value="' + d.id + '"' + selAttr + ">" + esc(lbl) + "</option>";
+  }).join("");
+  var dirInit = t && t.dst_kind === "wallet" && t.src_kind !== "wallet" ? "in" : "out";
+  var scopeInit = t && t.scope ? t.scope : "";
 
   openModal(t ? "Ubah Gerakan" : "Tambah Gerakan",
     '<div style="display:flex;flex-direction:column;gap:12px;">' +
@@ -1412,12 +1529,19 @@ function showAddTransaction(editId) {
           '<option value="transfer" ' + (initType === "transfer" ? "selected" : "") + '>Transfer</option>' +
           '<option value="adjustment" ' + (initType === "adjustment" ? "selected" : "") + '>Penyesuaian saldo</option>' +
           '<option value="interest" ' + (initType === "interest" ? "selected" : "") + '>Bunga bank</option>' +
+          '<option value="pair" ' + (initType === "pair" ? "selected" : "") + '>Reimburse atau Langganan</option>' +
+          '<option value="passthrough" ' + (initType === "passthrough" ? "selected" : "") + '>Titipan</option>' +
+          '<option value="debt" ' + (initType === "debt" ? "selected" : "") + '>Utang atau Piutang</option>' +
         "</select></div>" +
         '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tanggal</label><input type="date" id="mfDate" value="' + (t ? t.date : today()) + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"></div>' +
       "</div>" +
       '<div id="mfAdjWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Arah Penyesuaian</label><select id="mfAdjDir" onchange="updateMovementFormFields()" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><option value="in" ' + (adjDir === "in" ? "selected" : "") + '>Tambah saldo (dari luar ke dompet)</option><option value="out" ' + (adjDir === "out" ? "selected" : "") + '>Kurangi saldo (dari dompet ke luar)</option></select></div>' +
       '<div id="mfSrcWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Sumber</label><select id="mfSrcWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + srcWalletOpts + '</select><p id="mfSrcWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div id="mfDstWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Tujuan</label><select id="mfDstWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + dstWalletOpts + '</select><p id="mfDstWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
+      '<div id="mfPairDirWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Arah</label><select id="mfPairDir" onchange="updateMovementFormFields()" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><option value="out" ' + (dirInit === "out" ? "selected" : "") + '>Uang keluar dari dompet</option><option value="in" ' + (dirInit === "in" ? "selected" : "") + '>Uang masuk ke dompet</option></select></div>' +
+      '<div id="mfPairWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Pasangan</label><select id="mfPairId" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + (pairOpts || '<option value="">Belum ada pasangan terbuka</option>') + '</select></div>' +
+      '<div id="mfDebtWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Utang atau Piutang</label><select id="mfDebtId" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + (debtOpts || '<option value="">Belum ada utang terbuka</option>') + '</select></div>' +
+      '<div id="mfScopeWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Scope</label><select id="mfScope" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><option value="" ' + (scopeInit === "" ? "selected" : "") + '>Ikut default kategori</option><option value="personal" ' + (scopeInit === "personal" ? "selected" : "") + '>Personal</option><option value="sidejob" ' + (scopeInit === "sidejob" ? "selected" : "") + '>Sidejob</option></select></div>' +
       '<div id="mfCatWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Kategori</label><select id="mfCat" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + catOpts + "</select></div>" +
       '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tag</label><input type="text" list="mfTagList" id="mfTags" value="' + esc(t && t.tags ? t.tags.map(function (x) { return x.name; }).join(", ") : "") + '" oninput="setFieldError(\'mfTags\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);" placeholder="Contoh: LUPA, Project Contoh 2026"><datalist id="mfTagList">' + M.tags.map(function (tg) { return '<option value="' + esc(tg.name) + '"></option>'; }).join("") + '</datalist><p id="mfTagsErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Catatan</label><input type="text" id="mfNotes" value="' + esc(t ? (t.desc || "") : "") + '" oninput="setFieldError(\'mfNotes\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><p id="mfNotesErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
@@ -1506,7 +1630,33 @@ async function saveTransaction(id) {
     }
     var catVal = document.getElementById("mfCat").value;
     categoryId = catVal ? (catId(catVal) || null) : null;
+  } else if (mode === "pair" || mode === "passthrough") {
+    var pairIdVal = Number(document.getElementById("mfPairId").value);
+    if (!pairIdVal) { toast("Pilih pasangan dulu.", true); return; }
+    var pairDir = document.getElementById("mfPairDir").value;
+    if (pairDir === "out") {
+      src = parseAccountRef(document.getElementById("mfSrcWallet").value);
+      if (!src.id) { setFieldError("mfSrcWallet", "Pilih dompet sumber."); return; }
+    } else {
+      dst = parseAccountRef(document.getElementById("mfDstWallet").value);
+      if (!dst.id) { setFieldError("mfDstWallet", "Pilih dompet tujuan."); return; }
+    }
+    categoryId = null;
+  } else if (mode === "debt") {
+    var debtIdVal = Number(document.getElementById("mfDebtId").value);
+    var debtObj = M.debts.find(function (d) { return d.id === debtIdVal; });
+    if (!debtObj) { toast("Pilih utang atau piutang dulu.", true); return; }
+    var debtDir = document.getElementById("mfPairDir").value;
+    var dWallet = parseAccountRef(document.getElementById(debtDir === "out" ? "mfSrcWallet" : "mfDstWallet").value);
+    if (!dWallet.id) { toast("Pilih dompet dulu.", true); return; }
+    var acctKind = debtObj.direction === "payable" ? "payable" : "receivable";
+    if (debtDir === "out") { src = dWallet; dst = { kind: acctKind, id: debtIdVal }; }
+    else { src = { kind: acctKind, id: debtIdVal }; dst = dWallet; }
+    categoryId = null;
   }
+  var bodyPairId = (mode === "pair" || mode === "passthrough") ? Number(document.getElementById("mfPairId").value) : null;
+  var bodyDebtId = mode === "debt" ? Number(document.getElementById("mfDebtId").value) : null;
+  var scopeVal = (document.getElementById("mfScope")?.value || "") || null;
 
   var tagsRaw = (document.getElementById("mfTags")?.value || "");
   var tags = tagsRaw.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
@@ -1522,8 +1672,11 @@ async function saveTransaction(id) {
     dst_id: dst.id,
     tags: tags,
     create_missing_tags: true,
+    pair_id: bodyPairId,
+    debt_id: bodyDebtId,
+    scope: scopeVal,
   };
-  if (mode === "adjustment" || mode === "interest") body.kind = mode;
+  body.kind = mode;
 
   var btn = document.getElementById("mfSubmitBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
@@ -1553,6 +1706,302 @@ async function editTransaction(id) { showAddTransaction(id); }
 async function deleteTransaction(id) {
   if (!confirm("Hapus gerakan ini?")) return;
   try { await api("/api/movements/" + id, { method: "DELETE" }); await reload("ledger"); toast("Terhapus"); } catch (e) { toast(e.message, true); }
+}
+
+/* ── PASANGAN ── */
+function pairBadge(p) {
+  if (p.status !== "closed") return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-focus);">Terbuka</span>';
+  if (p.result_type === "cuan") return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-success);">Cuan Rp' + fmt(p.result_amount) + '</span>';
+  if (p.result_type === "boncos") return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-danger);">Boncos Rp' + fmt(Math.abs(p.result_amount)) + '</span>';
+  return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-sub);">Impas</span>';
+}
+function pairTypeLabel(t) {
+  if (t === "subscription") return "Langganan";
+  if (t === "passthrough") return "Titipan";
+  return "Reimburse";
+}
+function renderPairs() {
+  var inbox = M.pairInbox || [];
+  var inboxHTML = inbox.length ? inbox.map(function (m) {
+    var wname = m.src_wallet_name || m.dst_wallet_name || "";
+    var dir = m.dst_kind === "wallet" && m.src_kind !== "wallet" ? "masuk" : "keluar";
+    return '<div class="card-row flex-wrap gap-2">' +
+      '<div class="flex-1 min-w-0"><div class="text-sm font-medium truncate" style="color:var(--c-ink);">' + esc(m.description || "(tanpa catatan)") + '</div>' +
+      '<div class="text-[11px]" style="color:var(--c-sub);">' + esc(m.date || "") + ' · ' + esc(wname) + ' · ' + dir + '</div></div>' +
+      '<span class="mono text-sm font-semibold flex-shrink-0">Rp' + fmt(m.amount) + '</span>' +
+      '<button class="btn-primary px-3 min-h-[44px] rounded-lg text-xs flex-shrink-0" onclick="showLinkPairModal(' + m.id + ')">Tempel</button>' +
+    '</div>';
+  }).join("") : '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Kotak kosong. Semua uang pasangan sudah terpasang.</span></div>';
+
+  function pairCard(p) {
+    var expected = "Keluar Rp" + fmt(p.expected_out || 0) + " · Masuk Rp" + fmt(p.expected_in || 0);
+    var actual = "Keluar Rp" + fmt(p.actual_out || 0) + " · Masuk Rp" + fmt(p.actual_in || 0);
+    return '<div class="card p-4 mb-3 min-w-0">' +
+      '<div class="flex items-start justify-between gap-2 flex-wrap mb-2">' +
+        '<div class="min-w-0"><div class="text-sm font-semibold flex items-center gap-1.5 flex-wrap" style="color:var(--c-ink);">' +
+          '<span class="mono">' + esc(p.code) + '</span><span>' + esc(p.title || pairTypeLabel(p.pair_type)) + '</span></div>' +
+          '<div class="text-[11px]" style="color:var(--c-sub);">Partner: ' + esc(p.partner_name || "-") + ' · ' + pairTypeLabel(p.pair_type) + ' · ' + (p.certainty === "unsure" ? "Belum pasti" : "Pasti") + '</div></div>' +
+        pairBadge(p) +
+      '</div>' +
+      '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] mb-3" style="color:var(--c-sub);">' +
+        '<div>Perkiraan: <span class="mono">' + expected + '</span></div>' +
+        '<div>Aktual: <span class="mono">' + actual + '</span></div>' +
+      '</div>' +
+      '<div class="flex gap-2 flex-wrap">' +
+        '<button class="px-3 min-h-[44px] rounded-lg text-xs font-semibold" style="background:rgba(53,88,114,0.06);color:var(--c-ink);" onclick="openPairDetail(' + p.id + ')">Detail</button>' +
+        (p.status === "open"
+          ? '<button class="px-3 min-h-[44px] rounded-lg text-xs font-semibold text-white" style="background:var(--c-success);" onclick="closePair(' + p.id + ')">Tutup pasangan</button>'
+          : '<button class="px-3 min-h-[44px] rounded-lg text-xs font-semibold" style="background:rgba(196,75,75,0.08);color:var(--c-danger);" onclick="showReopenPair(' + p.id + ')">Buka lagi</button>') +
+      '</div></div>';
+  }
+  var openPairs = M.pairs.filter(function (p) { return p.status === "open"; });
+  var closedPairs = M.pairs.filter(function (p) { return p.status !== "open"; });
+
+  return '<div class="flex items-center justify-between gap-2 flex-wrap mb-2"><div><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Pasangan</h1>' +
+    '<p class="page-subtitle" style="margin-bottom:0;">Reimburse, langganan, dan titipan</p></div>' +
+    '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center gap-1.5" onclick="showAddPair()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah Pasangan</button></div>' +
+    '<div class="section-title mt-4">Kotak Belum Berpasangan (' + inbox.length + ')</div>' + inboxHTML +
+    '<div class="section-title mt-6">Pasangan Terbuka (' + openPairs.length + ')</div>' +
+    (openPairs.length ? openPairs.map(pairCard).join("") : '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada pasangan terbuka</span></div>') +
+    '<div class="section-title mt-6">Pasangan Tertutup (' + closedPairs.length + ')</div>' +
+    (closedPairs.length ? closedPairs.map(pairCard).join("") : '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada pasangan tertutup</span></div>');
+}
+function showAddPair() {
+  openModal("Tambah Pasangan",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Kode</label><input id="pfCode" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="P-001"></div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tipe</label><select id="pfType" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"><option value="reimburse">Reimburse</option><option value="subscription">Langganan</option><option value="passthrough">Titipan</option></select></div>' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Kepastian</label><select id="pfCertainty" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"><option value="sure">Pasti</option><option value="unsure">Belum pasti</option></select></div>' +
+      '</div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Judul</label><input id="pfTitle" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Nama partner</label><input id="pfPartner" list="pfPersonList" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="Contoh: Budi"><datalist id="pfPersonList">' + (M.persons || []).map(function (p) { return '<option value="' + esc(p.name) + '"></option>'; }).join("") + '</datalist></div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Perkiraan masuk</label><input id="pfExpectedIn" type="text" inputmode="numeric" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="0"></div>' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Perkiraan keluar</label><input id="pfExpectedOut" type="text" inputmode="numeric" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="0"></div>' +
+      '</div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="savePair()">Simpan Pasangan</button>' +
+    '</div>');
+}
+function numInputVal(id) {
+  var raw = (document.getElementById(id).value || "").trim().replace(/\./g, "");
+  if (!raw) return 0;
+  return Number(raw);
+}
+async function savePair() {
+  var body = {
+    code: (document.getElementById("pfCode").value || "").trim(),
+    pair_type: document.getElementById("pfType").value,
+    certainty: document.getElementById("pfCertainty").value,
+    title: document.getElementById("pfTitle").value || null,
+    partner_name: (document.getElementById("pfPartner").value || "").trim() || undefined,
+    expected_in: numInputVal("pfExpectedIn"),
+    expected_out: numInputVal("pfExpectedOut"),
+  };
+  try { await api("/api/pairs", { method: "POST", body: body }); closeModal(); await reload("pairs"); toast("Pasangan tersimpan"); }
+  catch (e) { toast(e.message, true); }
+}
+async function openPairDetail(id) {
+  try {
+    var p = await api("/api/pairs/" + id);
+    var movs = (p.movements || []).map(function (m) {
+      var dir = m.dst_kind === "wallet" && m.src_kind !== "wallet" ? "masuk" : "keluar";
+      return '<div class="flex items-center justify-between gap-2 py-2 flex-wrap" style="border-bottom:1px solid var(--c-border);">' +
+        '<div class="min-w-0"><div class="text-xs font-medium truncate" style="color:var(--c-ink);">' + esc(m.description || "(tanpa catatan)") + '</div>' +
+        '<div class="text-[10px]" style="color:var(--c-sub);">' + esc(m.date || "") + ' · ' + dir + '</div></div>' +
+        '<div class="flex items-center gap-2 flex-shrink-0"><span class="mono text-xs">Rp' + fmt(m.amount) + '</span>' +
+        (p.status === "open" ? '<button class="text-[11px] px-2 min-h-[44px]" style="color:var(--c-danger);" onclick="unlinkPairMovement(' + p.id + ', ' + m.id + ')">Lepas</button>' : '') +
+        '</div></div>';
+    }).join("") || '<div class="text-xs" style="color:var(--c-sub);">Belum ada gerakan terpasang</div>';
+    var resultText = p.status === "closed"
+      ? (p.result_type === "cuan" ? "Cuan Rp" + fmt(p.result_amount) : p.result_type === "boncos" ? "Boncos Rp" + fmt(Math.abs(p.result_amount)) : "Impas")
+      : "Masih terbuka";
+    openModal("Detail Pasangan " + p.code,
+      '<div style="display:flex;flex-direction:column;gap:10px;">' +
+        '<div class="flex items-center justify-between gap-2 flex-wrap"><div class="text-sm font-semibold">' + esc(p.title || pairTypeLabel(p.pair_type)) + '</div>' + pairBadge(p) + '</div>' +
+        '<div class="text-xs" style="color:var(--c-sub);">Partner: ' + esc(p.partner_name || "-") + ' · ' + pairTypeLabel(p.pair_type) + ' · ' + (p.certainty === "unsure" ? "Belum pasti" : "Pasti") + '</div>' +
+        '<div class="grid grid-cols-2 gap-2 text-xs">' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Masuk aktual</div><div class="mono font-semibold">Rp' + fmt(p.actual_in) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Keluar aktual</div><div class="mono font-semibold">Rp' + fmt(p.actual_out) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Perkiraan masuk</div><div class="mono font-semibold">Rp' + fmt(p.expected_in) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Perkiraan keluar</div><div class="mono font-semibold">Rp' + fmt(p.expected_out) + '</div></div>' +
+        '</div>' +
+        '<div class="text-sm font-semibold" style="color:var(--c-ink);">Hasil: ' + resultText + '</div>' +
+        '<div class="text-xs font-semibold" style="color:var(--c-sub);">Gerakan terpasang</div>' + movs +
+        '<div class="flex gap-2 flex-wrap">' +
+          (p.status === "open"
+            ? '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm" onclick="closePair(' + p.id + ')">Tutup pasangan</button>'
+            : '<button class="px-4 min-h-[44px] rounded-lg text-sm font-semibold" style="background:rgba(196,75,75,0.08);color:var(--c-danger);" onclick="showReopenPair(' + p.id + ')">Buka lagi</button>') +
+        '</div>' +
+      '</div>');
+  } catch (e) { toast(e.message, true); }
+}
+async function closePair(id) {
+  try { await api("/api/pairs/" + id + "/close", { method: "POST", body: {} }); closeModal(); await reload("pairs"); toast("Pasangan ditutup"); }
+  catch (e) { toast(e.message, true); }
+}
+function showReopenPair(id) {
+  openModal("Buka Lagi Pasangan",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Alasan buka lagi</label><input id="pfReopenReason" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveReopenPair(' + id + ')">Buka lagi</button>' +
+    '</div>');
+}
+async function saveReopenPair(id) {
+  var reason = (document.getElementById("pfReopenReason").value || "").trim();
+  try { await api("/api/pairs/" + id + "/reopen", { method: "POST", body: { reason: reason } }); closeModal(); await reload("pairs"); toast("Pasangan dibuka lagi"); }
+  catch (e) { toast(e.message, true); }
+}
+async function unlinkPairMovement(pairId, movId) {
+  try { await api("/api/pairs/" + pairId + "/movements/" + movId, { method: "DELETE" }); closeModal(); await reload("pairs"); toast("Gerakan dilepas"); }
+  catch (e) { toast(e.message, true); }
+}
+function showLinkPairModal(movId) {
+  var openPairs = M.pairs.filter(function (p) { return p.status === "open"; });
+  if (!openPairs.length) { toast("Belum ada pasangan terbuka. Tambah pasangan dulu.", true); return; }
+  openModal("Tempel ke Pasangan",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Pilih pasangan</label><select id="lpPair" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;">' +
+        openPairs.map(function (p) { return '<option value="' + p.id + '">' + esc(p.code + (p.title ? " · " + p.title : "")) + '</option>'; }).join("") +
+      '</select></div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveLinkPair(' + movId + ')">Tempel</button>' +
+    '</div>');
+}
+async function saveLinkPair(movId) {
+  var pairId = Number(document.getElementById("lpPair").value);
+  try { await api("/api/pairs/" + pairId + "/movements", { method: "POST", body: { movement_ids: [movId] } }); closeModal(); await reload("pairs"); toast("Gerakan terpasang"); }
+  catch (e) { toast(e.message, true); }
+}
+
+/* ── UTANG DAN PIUTANG ── */
+function debtStatusBadge(d) {
+  if (d.status === "settled") return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-success);">Lunas</span>';
+  if (d.status === "written_off") return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-danger);">Dihapus buku</span>';
+  return '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold text-white" style="background:var(--c-focus);">Terbuka</span>';
+}
+function renderDebts() {
+  var cards = (M.debts || []).map(function (d) {
+    var isRecv = d.direction === "receivable";
+    return '<div class="card p-4 mb-3 min-w-0">' +
+      '<div class="flex items-start justify-between gap-2 flex-wrap mb-2">' +
+        '<div class="min-w-0"><div class="text-sm font-semibold truncate" style="color:var(--c-ink);">' + esc(d.person_name || "-") + '</div>' +
+        '<div class="text-[11px]" style="color:var(--c-sub);">' + (isRecv ? "Piutang (orang berutang ke kita)" : "Utang (kita berutang)") + (d.due_date ? " · Jatuh tempo " + esc(d.due_date) : "") + '</div></div>' +
+        debtStatusBadge(d) +
+      '</div>' +
+      '<div class="grid grid-cols-2 gap-2 text-xs mb-3">' +
+        '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Pokok</div><div class="mono font-semibold">Rp' + fmt(d.principal) + '</div></div>' +
+        '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Sisa</div><div class="mono font-semibold">Rp' + fmt(d.remaining) + '</div></div>' +
+      '</div>' +
+      '<button class="px-3 min-h-[44px] rounded-lg text-xs font-semibold" style="background:rgba(53,88,114,0.06);color:var(--c-ink);" onclick="openDebtDetail(' + d.id + ')">Detail</button>' +
+    '</div>';
+  }).join("");
+  return '<div class="flex items-center justify-between gap-2 flex-wrap mb-2"><div><h1 class="text-2xl font-bold" style="color:var(--c-primary);">Utang dan Piutang</h1>' +
+    '<p class="page-subtitle" style="margin-bottom:0;">Catatan utang orang, terpisah dari cicilan dan kartu kredit</p></div>' +
+    '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm flex items-center gap-1.5" onclick="showAddDebt()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah</button></div>' +
+    (cards || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada utang atau piutang orang</span></div>');
+}
+function showAddDebt() {
+  var walletOpts = M.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join("");
+  openModal("Tambah Utang atau Piutang",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Nama orang</label><input id="dfPerson" list="dfPersonList" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="Contoh: Budi"><datalist id="dfPersonList">' + (M.persons || []).map(function (p) { return '<option value="' + esc(p.name) + '"></option>'; }).join("") + '</datalist></div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Arah</label><select id="dfDirection" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"><option value="receivable">Piutang (kita meminjamkan)</option><option value="payable">Utang (kita meminjam)</option></select></div>' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Pokok (IDR)</label><input id="dfPrincipal" type="text" inputmode="numeric" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="Contoh: 500000"></div>' +
+      '</div>' +
+      '<div class="grid grid-cols-2 gap-3">' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tanggal buka</label><input id="dfOpened" type="date" value="' + today() + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+        '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Jatuh tempo</label><input id="dfDue" type="date" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+      '</div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet</label><select id="dfWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;">' + walletOpts + '</select></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Catatan</label><input id="dfNote" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveDebt()">Simpan</button>' +
+    '</div>');
+}
+async function saveDebt() {
+  var body = {
+    person_name: (document.getElementById("dfPerson").value || "").trim(),
+    direction: document.getElementById("dfDirection").value,
+    principal: numInputVal("dfPrincipal"),
+    opened_at: document.getElementById("dfOpened").value,
+    due_date: document.getElementById("dfDue").value || null,
+    wallet_id: Number(document.getElementById("dfWallet").value),
+    note: (document.getElementById("dfNote").value || "").trim() || null,
+  };
+  try { await api("/api/debts", { method: "POST", body: body }); closeModal(); await reload("debts"); toast("Utang atau piutang tersimpan"); }
+  catch (e) { toast(e.message, true); }
+}
+async function openDebtDetail(id) {
+  try {
+    var d = await api("/api/debts/" + id);
+    var isRecv = d.direction === "receivable";
+    var movs = (d.movements || []).map(function (m) {
+      return '<div class="flex items-center justify-between gap-2 py-2 flex-wrap" style="border-bottom:1px solid var(--c-border);">' +
+        '<div class="min-w-0"><div class="text-xs font-medium truncate" style="color:var(--c-ink);">' + esc(m.description || "") + '</div>' +
+        '<div class="text-[10px]" style="color:var(--c-sub);">' + esc(m.date || "") + '</div></div>' +
+        '<span class="mono text-xs flex-shrink-0">Rp' + fmt(m.amount) + '</span></div>';
+    }).join("") || '<div class="text-xs" style="color:var(--c-sub);">Belum ada pembayaran</div>';
+    var writeOffInfo = d.status === "written_off"
+      ? '<div class="p-3 rounded text-xs" style="background:rgba(196,75,75,0.06);"><div class="font-semibold" style="color:var(--c-danger);">Dihapus buku</div>' +
+        '<div style="color:var(--c-ink);">Kategori: ' + esc(d.write_off_category_name || "-") + '</div>' +
+        '<div style="color:var(--c-sub);">Alasan: ' + esc(d.write_off_reason || "-") + '</div>' +
+        '<div class="mono">Sisa dihapus: Rp' + fmt(d.write_off_amount || 0) + '</div></div>'
+      : '';
+    openModal((isRecv ? "Detail Piutang " : "Detail Utang ") + (d.person_name || ""),
+      '<div style="display:flex;flex-direction:column;gap:10px;">' +
+        '<div class="flex items-center justify-between gap-2 flex-wrap"><div class="text-sm font-semibold">' + esc(d.person_name || "-") + '</div>' + debtStatusBadge(d) + '</div>' +
+        '<div class="grid grid-cols-2 gap-2 text-xs">' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Pokok</div><div class="mono font-semibold">Rp' + fmt(d.principal) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Sisa</div><div class="mono font-semibold">Rp' + fmt(d.remaining) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Sudah dibayar</div><div class="mono font-semibold">Rp' + fmt(d.paid_amount) + '</div></div>' +
+          '<div class="p-2 rounded" style="background:rgba(53,88,114,0.04);"><div style="color:var(--c-sub);">Jatuh tempo</div><div class="mono font-semibold">' + esc(d.due_date || "-") + '</div></div>' +
+        '</div>' + writeOffInfo +
+        '<div class="text-xs font-semibold" style="color:var(--c-sub);">Pembayaran dan gerakan</div>' + movs +
+        '<div class="flex gap-2 flex-wrap">' +
+          (d.status === "open" ? '<button class="btn-primary px-4 min-h-[44px] rounded-lg text-sm" onclick="showPayDebt(' + d.id + ')">Bayar sebagian</button>' : '') +
+          (d.status === "open" && isRecv ? '<button class="px-4 min-h-[44px] rounded-lg text-sm font-semibold" style="background:rgba(196,75,75,0.08);color:var(--c-danger);" onclick="showWriteOffDebt(' + d.id + ')">Hapus buku</button>' : '') +
+        '</div>' +
+      '</div>');
+  } catch (e) { toast(e.message, true); }
+}
+function showPayDebt(id) {
+  var walletOpts = M.wallets.map(function (w) { return '<option value="' + w.id + '">' + esc(w.name) + '</option>'; }).join("");
+  openModal("Bayar Sebagian",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Jumlah (IDR)</label><input id="pdAmount" type="text" inputmode="numeric" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="Contoh: 200000"></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet</label><select id="pdWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;">' + walletOpts + '</select></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tanggal</label><input id="pdDate" type="date" value="' + today() + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;"></div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="savePayDebt(' + id + ')">Simpan Pembayaran</button>' +
+    '</div>');
+}
+async function savePayDebt(id) {
+  var body = {
+    amount: numInputVal("pdAmount"),
+    wallet_id: Number(document.getElementById("pdWallet").value),
+    date: document.getElementById("pdDate").value,
+  };
+  try { await api("/api/debts/" + id + "/pay", { method: "POST", body: body }); closeModal(); await reload("debts"); await openDebtDetail(id); toast("Pembayaran tersimpan"); }
+  catch (e) { toast(e.message, true); }
+}
+function showWriteOffDebt(id) {
+  var catOpts = (M.categories || []).filter(function (c) { return c.type === "expense"; }).map(function (c) {
+    return '<option value="' + c.id + '">' + esc(c.name) + '</option>';
+  }).join("");
+  openModal("Hapus Buku Piutang",
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<p class="text-xs" style="color:var(--c-sub);">Sisa piutang dicatat sebagai pengeluaran tanpa uang keluar dari dompet.</p>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Kategori pengeluaran</label><select id="woCategory" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;">' + catOpts + '</select></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Alasan</label><input id="woReason" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;" placeholder="Contoh: Tidak akan dibayar"></div>' +
+      '<button class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveWriteOffDebt(' + id + ')">Hapus Buku</button>' +
+    '</div>');
+}
+async function saveWriteOffDebt(id) {
+  var body = {
+    category_id: Number(document.getElementById("woCategory").value),
+    reason: (document.getElementById("woReason").value || "").trim(),
+  };
+  try { await api("/api/debts/" + id + "/write-off", { method: "POST", body: body }); closeModal(); await reload("debts"); await openDebtDetail(id); toast("Piutang dihapus buku"); }
+  catch (e) { toast(e.message, true); }
 }
 
 /* Tags */

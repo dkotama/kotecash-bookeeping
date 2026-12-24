@@ -202,3 +202,54 @@ INSERT INTO movements (user_id, date, amount, description, category_id, src_kind
 -- Opening balance audit history
 INSERT INTO wallet_balance_audit (user_id, wallet_id, old_value, new_value, reason, actor) VALUES
   (1, 1, 4500000, 5000000, 'Koreksi saldo awal dari mutasi bank', 'web');
+
+-- ── Phase 4 mock data (pairs, debts, scope) ──────────────────
+-- Mock names only: Budi, Sari, Toko Contoh.
+INSERT INTO categories (id, user_id, name, type, is_debt_service, default_scope) VALUES
+  (12, 1, 'Langganan Proyek', 'expense', 0, 'sidejob'),
+  (13, 1, 'Hapus Buku',       'expense', 0, 'personal');
+UPDATE categories SET default_scope = 'sidejob' WHERE id = 2;
+
+INSERT INTO persons (id, user_id, name) VALUES
+  (1, 1, 'Budi'),
+  (2, 1, 'Sari'),
+  (3, 1, 'Toko Contoh');
+
+INSERT INTO pairs (id, user_id, code, pair_type, title, partner_person_id, expected_in, expected_out, status, certainty, closed_at, note) VALUES
+  (1, 1, 'P-001', 'reimburse',    'Tiket acara keluarga', 1, 150000, 120000, 'closed', 'sure',   '2026-06-20 10:00:00', 'Mock cuan'),
+  (2, 1, 'P-003', 'reimburse',    'Hadiah Sari',          2, 100000, 120000, 'closed', 'sure',   '2026-06-21 10:00:00', 'Mock boncos'),
+  (3, 1, 'P-004', 'subscription', 'Langganan Toko Contoh', 3, 25000,  50000,  'open',   'unsure', NULL,                  'Mock langganan');
+
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status, pair_id) VALUES
+  (1, '2026-06-03', 120000, 'Bayar tiket Budi',   NULL, 'wallet', 1, NULL, NULL, 'pair', 'posted', 1),
+  (1, '2026-06-05', 150000, 'Diganti Budi',       NULL, NULL, NULL, 'wallet', 1, 'pair', 'posted', 1),
+  (1, '2026-06-06', 120000, 'Beli hadiah Sari',   NULL, 'wallet', 1, NULL, NULL, 'pair', 'posted', 2),
+  (1, '2026-06-07', 100000, 'Diganti Sari',       NULL, NULL, NULL, 'wallet', 1, 'pair', 'posted', 2),
+  (1, '2026-06-08',  50000, 'Langganan toko',     NULL, 'wallet', 1, NULL, NULL, 'pair', 'posted', 3);
+
+-- Unpaired inbox mock movements (no pair_id yet)
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status) VALUES
+  (1, '2026-06-09', 75000, '[P-MEI] Langganan cloud',       NULL, 'wallet', 2, NULL, NULL, 'pair',        'posted'),
+  (1, '2026-06-10', 40000, '[P-005] Reimburse Toko Contoh', NULL, 'wallet', 3, NULL, NULL, 'pair',        'posted'),
+  (1, '2026-06-11', 60000, 'Titipan Sari',                  NULL, 'wallet', 1, NULL, NULL, 'passthrough', 'posted');
+
+-- Sidejob scope mock: category default sidejob and explicit personal override
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status, scope) VALUES
+  (1, '2026-06-12', 800000, 'Proyek samping Juni',   2,  NULL, NULL, 'wallet', 1, 'income',  'posted', NULL),
+  (1, '2026-06-13', 150000, 'Langganan desain',      12, 'wallet', 1, NULL, NULL, 'expense', 'posted', NULL),
+  (1, '2026-06-14',  50000, 'Langganan pribadi',     12, 'wallet', 1, NULL, NULL, 'expense', 'posted', 'personal'),
+  (1, '2026-06-15', 200000, 'Bonus proyek pribadi',  2,  NULL, NULL, 'wallet', 1, 'income',  'posted', 'personal');
+
+INSERT INTO debts (id, user_id, person_id, direction, principal, opened_at, due_date, status, note) VALUES
+  (1, 1, 1, 'receivable', 500000, '2026-06-12', '2026-07-12', 'open', 'Mock piutang sebagian'),
+  (2, 1, 2, 'receivable', 300000, '2026-05-01', '2026-06-01', 'written_off', 'Mock hapus buku'),
+  (3, 1, 3, 'payable',    150000, '2026-06-14', NULL,         'open', 'Mock utang toko');
+UPDATE debts SET write_off_at = '2026-06-20 11:00:00', write_off_amount = 100000,
+  write_off_category_id = 13, write_off_reason = 'Tidak akan dibayar' WHERE id = 2;
+
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status, debt_id) VALUES
+  (1, '2026-06-12', 500000, 'Piutang Budi',        NULL, 'wallet',     1, 'receivable', 1, 'debt', 'posted', 1),
+  (1, '2026-06-15', 200000, 'Bayar piutang Budi',  NULL, 'receivable', 1, 'wallet',     1, 'debt', 'posted', 1),
+  (1, '2026-05-01', 300000, 'Piutang Sari',        NULL, 'wallet',     1, 'receivable', 2, 'debt', 'posted', 2),
+  (1, '2026-05-20', 200000, 'Bayar piutang Sari',  NULL, 'receivable', 2, 'wallet',     1, 'debt', 'posted', 2),
+  (1, '2026-06-14', 150000, 'Utang Toko Contoh',   NULL, 'payable',    3, 'wallet',     1, 'debt', 'posted', 3);

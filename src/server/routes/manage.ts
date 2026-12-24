@@ -20,10 +20,14 @@ categories.get("/", async (c: AppContext) => {
 categories.post("/", async (c: AppContext) => {
   const uid = c.get("userId");
   const body = await c.req.json();
+  const scope = body.default_scope ?? "personal";
+  if (scope !== "personal" && scope !== "sidejob") {
+    return c.json({ error: "Scope harus personal atau sidejob.", code: "scope_invalid", field: "default_scope" }, 400);
+  }
   const res = await c.env.DB.prepare(
-    "INSERT INTO categories (user_id, name, type, is_debt_service) VALUES (?, ?, ?, ?)"
+    "INSERT INTO categories (user_id, name, type, is_debt_service, default_scope) VALUES (?, ?, ?, ?, ?)"
   )
-    .bind(uid, body.name, body.type, body.is_debt_service ? 1 : 0)
+    .bind(uid, body.name, body.type, body.is_debt_service ? 1 : 0, scope)
     .run();
   return c.json({ id: res.meta.last_row_id }, 201);
 });
@@ -32,10 +36,13 @@ categories.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
   const body = await c.req.json();
+  if (body.default_scope !== undefined && body.default_scope !== "personal" && body.default_scope !== "sidejob") {
+    return c.json({ error: "Scope harus personal atau sidejob.", code: "scope_invalid", field: "default_scope" }, 400);
+  }
   const res = await c.env.DB.prepare(
-    "UPDATE categories SET name=?, type=?, is_debt_service=? WHERE id=? AND user_id=?"
+    "UPDATE categories SET name=?, type=?, is_debt_service=?, default_scope=COALESCE(?, default_scope) WHERE id=? AND user_id=?"
   )
-    .bind(body.name, body.type, body.is_debt_service ? 1 : 0, id, uid)
+    .bind(body.name, body.type, body.is_debt_service ? 1 : 0, body.default_scope ?? null, id, uid)
     .run();
   if (res.meta?.changes === 0) return notFound(c);
   return c.json({ success: true });

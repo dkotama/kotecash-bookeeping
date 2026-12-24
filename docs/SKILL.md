@@ -1,10 +1,10 @@
 ---
 name: kotecash
 description: Interact with the kotecash household finance API via the movements ledger — wallets, deposits, portfolios, credit cards, cicilan, budgets, goals, and recurring payments.
-version: 2.1.0
+version: 2.2.0
 ---
 
-# KoteCash — AI Agent Skill (v2.1.0)
+# KoteCash — AI Agent Skill (v2.2.0)
 
 A household finance ledger built on a single **movements** ledger: every money movement is one row with an explicit source and destination account. Use this skill to record spending, move money between accounts, manage budgets, track debt, schedule recurring payments, and report financial health.
 
@@ -108,8 +108,10 @@ The universal write primitive. One row per money movement.
   - `income` (`outside` → `wallet` with income category)
   - `expense` (`wallet` or `credit_card` → `outside` with expense category)
   - `uncategorized` (outside flow without matching category)
-  - Future phases reserve: `adjustment`, `interest`, `pair`, `passthrough`, `debt`.
-- **Category rule**: `category_id` is required only for `income` and `expense`. Structural transfers (`transfer`, `card_payment`, `cicilan_payment`, `investment`) do not need a category.
+  - `adjustment`: send `"kind": "adjustment"` for an opening balance fix. Structure must be `outside → wallet` or `wallet → outside`, `category_id` must be null, and `description` is required as the reason. Old balance fixes stay as `adjustment` movements.
+  - `interest`: send `"kind": "interest"` for bank interest. Structure must be `outside → wallet`; `category_id` must be null or an income category. Interest counts as income and appears on its own "Bunga bank" line.
+  - Future phases reserve: `pair`, `passthrough`, `debt`.
+- **Category rule**: `category_id` is required only for `income` and `expense`. Structural transfers (`transfer`, `card_payment`, `cicilan_payment`, `investment`), `adjustment`, and `interest` do not need a category (interest may use an income category). If you send `kind`, the server validates the matching structure and category rules.
 - **Tags**: one category per movement, many tags per movement. Send `tags: ["LUPA", "Project Contoh 2026"]` or `tag_ids: [1, 2]` on `POST`/`PUT` and on each item of `POST /api/movements/batch`. Tags do not change kind or totals. `GET` responses include `tags: [{ id, name, slug, needs_review }]`.
 - **Unknown tag names**: rejected with `400 tag_not_found` and `field: "tags"`, unless the request sends `"create_missing_tags": true`. Agents must send that flag explicitly when creating a new tag.
 - `GET /api/movements` filters: `?wallet_id=&category=&kind=&month=YYYY-MM&tag=NAMA&q=`. `q` searches description and tag names. `tag` matches the tag name or slug. `wallet_id` matches either end. Returns `kind`, `status`, `label`, and `tags`.
@@ -136,7 +138,9 @@ The universal write primitive. One row per money movement.
   ```
   The movement is still recorded. Relay the warning to the user.
 - `POST /api/wallets/transfer` → generalized: `{ src_kind?, src_id?, dst_kind?, dst_id?, amount, date, notes }`. Defaults to `wallet`→`wallet`; accepts any account kinds (e.g. `dst_kind:"deposit"` to move cash into a deposito). Also accepts legacy `{ from_wallet_id, to_wallet_id }`.
-- `PUT /api/wallets/:id` (name, account_number), `DELETE /api/wallets/:id` (cascades its movements)
+- `PUT /api/wallets/:id` → update `name` and `account_number`. To edit the opening balance, send `{ "initial_balance": 109500, "reason": "Koreksi saldo awal" }` (reason is required). The server updates the wallet and writes one `wallet_balance_audit` row in the same batch. Response includes `old_value` and `new_value`. Missing `reason` returns `400 reason_required`.
+- `GET /api/wallets` includes `initial_balance` and `audit[]` (`old_value`, `new_value`, `reason`, `actor`, `created_at`).
+- `DELETE /api/wallets/:id` (cascades its movements)
 
 ### Cicilan (installments)
 - `POST /api/cicilan` → `{ name, total_utang, monthly_payment, tenor_bulan, bunga_persen, start_date, due_date }`
@@ -173,7 +177,7 @@ The universal write primitive. One row per money movement.
 - Both have `DELETE`.
 
 ### Recurring payments — `POST /api/recurring`
-Templates that auto-generate movements on a schedule. Sweep runs lazily on each `/api/dashboard` load (any template with `next_run <= today` is materialized into a movement, then `next_run` advances).
+Templates that auto-generate movements on a schedule. `GET /api/dashboard` never writes data. The UI calls `POST /api/recurring/sweep` when the app opens; you can call it directly too.
 ```json
 {
   "frequency": "monthly",
@@ -183,13 +187,20 @@ Templates that auto-generate movements on a schedule. Sweep runs lazily on each 
   "category_id": 5,
   "src_kind": "wallet", "src_id": 6,
   "dst_kind": null, "dst_id": null,
+  "auto_post": 0,
   "next_run": "2026-07-05"
 }
 ```
 - `frequency`: `monthly` | `yearly` | `weekly` | `daily`. Monthly uses `day_of_month`; yearly adds `month_of_year`; weekly uses `weekday`.
 - `src_*`/`dst_*`/`category_id` define the movement each occurrence creates (same rules as `/api/movements`).
+- `auto_post`: defaults to `1`, which creates a `posted` movement (same behavior as before Phase 2). Send `0` explicitly to create a `pending` movement that does not change balances or stats until confirmed. Use `0` for bank deductions such as BPJS.
+- `kind`: optional movement kind override for the generated movement.
+- **Recurring guards** (in `POST /api/recurring/sweep`): source wallet must exist or the template is held with a warning; a template never creates two movements for the same period; a similar manual entry (same wallet, amount, period, date ±5 days) is linked instead of creating a new movement; skipped periods advance `next_run` without creating a movement.
 - `GET /api/recurring` → list templates; `DELETE /api/recurring/:id` → stop one.
-- A manual sweep is also available at `POST /api/recurring/sweep` (returns `{ emitted }`).
+- `POST /api/recurring/sweep` → materialize due templates. Returns `{ emitted, posted, pending, linked, skipped, held, warnings }`.
+- `POST /api/recurring/:id/skip` → `{ "period": "2026-07" }` skip one period (monthly period is `YYYY-MM`, yearly `YYYY`, weekly/daily `YYYY-MM-DD`).
+- `GET /api/recurring/warnings` → `{ warnings: [...] }` with `source_wallet_missing` and `phantom_pending` (pending recurring movement whose date already passed; delete or skip it).
+- `POST /api/movements/:id/confirm` → change a `pending` movement to `posted` (404 if no pending row matched).
 
 ### Read-only aggregates (use these to answer questions, NOT manual math)
 - `GET /api/dashboard?month=2026-06` → income, expense, sisa, totalLiquid, totalFree, totalEarmarked, totalCC, totalDeposits, totalPortfolios, totalAssets, totalCicilanSisa, netWorth, savingsRate, savingsTier, dti, dtiTier
@@ -221,7 +232,15 @@ Templates that auto-generate movements on a schedule. Sweep runs lazily on each 
   - `400 amount_not_number`: amount is not a JSON number (for example a string `"50000"`)
   - `400 amount_not_integer`: amount has decimals or is not a safe integer (for example `1.5`)
   - `400 amount_not_positive`: amount is `<= 0`
-  - `400 field_not_supported`: field not supported on this route (for example `initial_balance` on `PUT /api/wallets/:id`)
+  - `400 field_not_supported`: field not supported on this route
+  - `400 reason_required`: opening balance edit or adjustment movement is missing its reason (`PUT /api/wallets/:id` uses field `reason`; `adjustment` uses field `description`)
+  - `400 period_required`: recurring skip is missing `period`
+  - `400 kind_invalid`: unknown `kind` value
+  - `400 kind_structure_invalid`: account structure does not match the requested kind
+  - `400 kind_not_supported`: kind is reserved for a later phase
+  - `400 category_required`: `income` or `expense` movement is missing `category_id`
+  - `400 category_type_mismatch`: category type does not match the requested kind
+  - `400 category_not_allowed`: `adjustment` movement sent a category
   - `400 tag_not_found`: tag name or `tag_ids` does not exist and `create_missing_tags` is not true
   - `400 tag_name_required`: tag name is empty
   - `400 tag_exists`: tag name or slug is already used

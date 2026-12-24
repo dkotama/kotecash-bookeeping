@@ -7,6 +7,7 @@ type Bindings = {
 
 type Variables = {
   userId: number;
+  actor?: string;
 };
 
 async function sha256(str: string): Promise<string> {
@@ -29,10 +30,10 @@ export const authMiddleware: MiddlewareHandler<{
 
     try {
       const dbToken = await c.env.DB.prepare(
-        "SELECT user_id FROM api_tokens WHERE token_hash = ?"
+        "SELECT user_id, label FROM api_tokens WHERE token_hash = ?"
       )
         .bind(tokenHash)
-        .first<{ user_id: number }>();
+        .first<{ user_id: number; label: string }>();
 
       if (dbToken) {
         // Update last_used_at
@@ -44,6 +45,7 @@ export const authMiddleware: MiddlewareHandler<{
           .run();
 
         c.set("userId", dbToken.user_id);
+        c.set("actor", dbToken.label || "token");
         return await next();
       }
     } catch (e) {
@@ -65,6 +67,7 @@ export const authMiddleware: MiddlewareHandler<{
 
         if (user) {
           c.set("userId", userId);
+          c.set("actor", "web");
           return await next();
         }
       } catch (e) {
@@ -74,6 +77,7 @@ export const authMiddleware: MiddlewareHandler<{
       // Local dev fallback if DB is not seeded yet
       if (userId === 1) {
         c.set("userId", 1);
+        c.set("actor", "web");
         return await next();
       }
     }

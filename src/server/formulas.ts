@@ -102,6 +102,159 @@ export function parseAmount(value: unknown, field = "amount"): ParseAmountResult
   return { ok: true, value };
 }
 
+export interface KindCategoryInput {
+  kind: string;
+  src_kind: string | null | undefined;
+  dst_kind: string | null | undefined;
+  category_id?: number | null;
+  category_type?: string | null;
+  description?: string | null;
+}
+
+export type KindCategoryError = { error: string; code: string; field: string };
+
+export function validateKindCategory(
+  input: KindCategoryInput
+): { ok: true } | ({ ok: false } & KindCategoryError) {
+  const kind = input.kind;
+  if (!(MOVEMENT_KINDS as readonly string[]).includes(kind)) {
+    return {
+      ok: false,
+      error: "Jenis gerakan tidak dikenal.",
+      code: "kind_invalid",
+      field: "kind",
+    };
+  }
+  const src = input.src_kind ?? null;
+  const dst = input.dst_kind ?? null;
+  const catType = input.category_type ?? null;
+  const hasCat = input.category_id !== undefined && input.category_id !== null;
+
+  if (kind === "adjustment") {
+    if (!String(input.description ?? "").trim()) {
+      return {
+        ok: false,
+        error: "Alasan penyesuaian saldo wajib diisi.",
+        code: "reason_required",
+        field: "description",
+      };
+    }
+    if (hasCat) {
+      return {
+        ok: false,
+        error: "Penyesuaian saldo tidak memakai kategori.",
+        code: "category_not_allowed",
+        field: "category_id",
+      };
+    }
+    const outsideIn = src === null && dst === "wallet";
+    const outsideOut = src === "wallet" && dst === null;
+    if (!outsideIn && !outsideOut) {
+      return {
+        ok: false,
+        error: "Penyesuaian saldo harus dari luar ke dompet atau dari dompet ke luar.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+  }
+
+  if (kind === "interest") {
+    if (!(src === null && dst === "wallet")) {
+      return {
+        ok: false,
+        error: "Bunga bank harus dari luar ke dompet.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+    if (hasCat && catType !== "income") {
+      return {
+        ok: false,
+        error: "Kategori bunga bank harus kosong atau bertipe pemasukan.",
+        code: "category_type_mismatch",
+        field: "category_id",
+      };
+    }
+  }
+
+  if (kind === "income") {
+    if (!hasCat) {
+      return {
+        ok: false,
+        error: "Kategori pemasukan wajib diisi.",
+        code: "category_required",
+        field: "category_id",
+      };
+    }
+    if (catType !== "income") {
+      return {
+        ok: false,
+        error: "Kategori pemasukan harus bertipe pemasukan.",
+        code: "category_type_mismatch",
+        field: "category_id",
+      };
+    }
+    if (src !== null) {
+      return {
+        ok: false,
+        error: "Pemasukan harus dari luar ke dompet.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+  }
+
+  if (kind === "expense") {
+    if (!hasCat) {
+      return {
+        ok: false,
+        error: "Kategori pengeluaran wajib diisi.",
+        code: "category_required",
+        field: "category_id",
+      };
+    }
+    if (catType !== "expense") {
+      return {
+        ok: false,
+        error: "Kategori pengeluaran harus bertipe pengeluaran.",
+        code: "category_type_mismatch",
+        field: "category_id",
+      };
+    }
+    if (dst !== null) {
+      return {
+        ok: false,
+        error: "Pengeluaran harus dari dompet ke luar.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+  }
+
+  if (["transfer", "card_payment", "cicilan_payment", "investment"].includes(kind)) {
+    if (classifyMovement({ src_kind: src, dst_kind: dst }) !== kind) {
+      return {
+        ok: false,
+        error: "Struktur akun tidak cocok dengan jenis gerakan.",
+        code: "kind_structure_invalid",
+        field: "kind",
+      };
+    }
+  }
+
+  if (["pair", "passthrough", "debt"].includes(kind)) {
+    return {
+      ok: false,
+      error: "Jenis gerakan ini belum didukung.",
+      code: "kind_not_supported",
+      field: "kind",
+    };
+  }
+
+  return { ok: true };
+}
+
 export interface ClassifyInput {
   src_kind: string | null | undefined;
   dst_kind: string | null | undefined;

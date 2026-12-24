@@ -11,7 +11,7 @@ import {
 } from "../formulas";
 import {
   notFound,
-  resolveMovementKind,
+  resolveKindForPayload,
   parseTagInput,
   resolveTagIds,
   linkMovementTags,
@@ -126,13 +126,11 @@ app.post("/", async (c: AppContext) => {
     return c.json(tagErr, 400);
   }
 
-  const kind = await resolveMovementKind(
-    c.env.DB,
-    uid,
-    body.src_kind ?? null,
-    body.dst_kind ?? null,
-    body.category_id ?? null
-  );
+  const kindRes = await resolveKindForPayload(c.env.DB, uid, body);
+  if (!kindRes.ok) {
+    return c.json({ error: kindRes.error, code: kindRes.code, field: kindRes.field }, 400);
+  }
+  const kind = kindRes.kind;
 
   const res = await c.env.DB.prepare(
     `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status)
@@ -184,15 +182,14 @@ app.post("/batch", async (c: AppContext) => {
   const tagIdsByItem: number[][] = [];
   for (let i = 0; i < items.length; i++) {
     const b = items[i];
-    kinds.push(
-      await resolveMovementKind(
-        c.env.DB,
-        uid,
-        b.src_kind ?? null,
-        b.dst_kind ?? null,
-        b.category_id ?? null
-      )
-    );
+    const kindRes = await resolveKindForPayload(c.env.DB, uid, b);
+    if (!kindRes.ok) {
+      return c.json(
+        { error: kindRes.error, code: kindRes.code, field: kindRes.field, index: i },
+        400
+      );
+    }
+    kinds.push(kindRes.kind);
     const createMissing = batchBody.create_missing_tags === true || b.create_missing_tags === true;
     const resolvedTags = await resolveTagIds(c.env.DB, uid, tagInputs[i], createMissing);
     if (!resolvedTags.ok) {
@@ -249,6 +246,18 @@ app.post("/batch", async (c: AppContext) => {
   return c.json({ created: items.length }, 201);
 });
 
+app.post("/:id/confirm", async (c: AppContext) => {
+  const uid = c.get("userId");
+  const id = c.req.param("id");
+  const res = await c.env.DB.prepare(
+    "UPDATE movements SET status='posted' WHERE id=? AND user_id=? AND status='pending'"
+  )
+    .bind(id, uid)
+    .run();
+  if (res.meta?.changes === 0) return notFound(c);
+  return c.json({ success: true, status: "posted" });
+});
+
 app.put("/:id", async (c: AppContext) => {
   const uid = c.get("userId");
   const id = c.req.param("id");
@@ -272,13 +281,11 @@ app.put("/:id", async (c: AppContext) => {
     return c.json(tagErr, 400);
   }
 
-  const kind = await resolveMovementKind(
-    c.env.DB,
-    uid,
-    body.src_kind ?? null,
-    body.dst_kind ?? null,
-    body.category_id ?? null
-  );
+  const kindRes = await resolveKindForPayload(c.env.DB, uid, body);
+  if (!kindRes.ok) {
+    return c.json({ error: kindRes.error, code: kindRes.code, field: kindRes.field }, 400);
+  }
+  const kind = kindRes.kind;
 
   const res = await c.env.DB.prepare(
     `UPDATE movements SET date=?, amount=?, description=?, category_id=?, src_kind=?, src_id=?, dst_kind=?, dst_id=?, kind=?

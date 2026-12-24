@@ -66,25 +66,6 @@ app.get("/dashboard", async (c: AppContext) => {
     }
   }
 
-  // Lazy recurring sweep: materialize due templates before computing the month.
-  try {
-    await c.env.DB.prepare(
-      `INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, recurring_id)
-       SELECT t.user_id, t.next_run, t.amount, t.description, t.category_id, t.src_kind, t.src_id, t.dst_kind, t.dst_id, t.id
-       FROM recurring_templates t
-       WHERE t.user_id=? AND t.active=1 AND t.next_run <= date('now')
-         AND NOT EXISTS (SELECT 1 FROM movements m WHERE m.recurring_id=t.id AND m.date=t.next_run)`
-    ).bind(uid).run();
-    const due = await c.env.DB.prepare(
-      "SELECT id, next_run, frequency, day_of_month, month_of_year, weekday FROM recurring_templates WHERE user_id=? AND active=1 AND next_run <= date('now')"
-    ).bind(uid).all<any>();
-    const { advanceNextRun } = await import("./recurring");
-    for (const t of due.results) {
-      const next = advanceNextRun({ frequency: t.frequency, day_of_month: t.day_of_month, month_of_year: t.month_of_year, weekday: t.weekday }, t.next_run);
-      await c.env.DB.prepare("UPDATE recurring_templates SET next_run=? WHERE id=?").bind(next, t.id).run();
-    }
-  } catch (e) { /* sweep is best-effort; never block the dashboard */ }
-
   const [wallets, cc, deposits, portfolios, cicilan, mvRes, snapRes, earmarks, catsRes] = await Promise.all([
     c.env.DB.prepare("SELECT id, initial_balance FROM wallets WHERE user_id = ?").bind(uid)
       .all<{ id: number; initial_balance: number }>(),
@@ -133,6 +114,9 @@ app.get("/dashboard", async (c: AppContext) => {
   const totalFree = totalLiquid - walletEarmarked;
 
   const { income, expense } = pnl(mv, month, catsRes.results);
+  const interest = mv
+    .filter((m) => m.status !== "pending" && m.kind === "interest" && (month === "" || m.date.startsWith(month)))
+    .reduce((s, m) => s + m.amount, 0);
   const sisa = income - expense;
   const sr = savingsRate(income, expense);
   const dti = dtiRatio(income, totalMonthlyDebt);
@@ -141,6 +125,7 @@ app.get("/dashboard", async (c: AppContext) => {
     period: month,
     periodLabel,
     income,
+    interest,
     expense,
     sisa,
     totalLiquid,

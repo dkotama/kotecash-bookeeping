@@ -226,7 +226,7 @@ describe('Phase 1 API Tests (A1-A4, A6, A7)', () => {
     expect((db as any).batch).not.toHaveBeenCalled();
   });
 
-  it('A3: PUT/DELETE with 0 changes returns 404 not_found; PUT wallets with initial_balance returns 400 field_not_supported', async () => {
+  it('A3: PUT/DELETE with 0 changes returns 404 not_found; PUT wallets with initial_balance without reason returns 400 reason_required', async () => {
     const db = mockDB([{ match: 'UPDATE movements', changes: 0 }, { match: 'DELETE FROM movements', changes: 0 }]);
     const { app, env } = makeApp(db);
 
@@ -256,7 +256,7 @@ describe('Phase 1 API Tests (A1-A4, A6, A7)', () => {
       env
     );
     expect(walletRes.status).toBe(400);
-    expect((await walletRes.json<any>()).code).toBe('field_not_supported');
+    expect((await walletRes.json<any>()).code).toBe('reason_required');
   });
 
   it('A4: POST /api/movements sets kind and GET /api/movements?kind= filters', async () => {

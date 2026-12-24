@@ -11,7 +11,7 @@ var M = {
   wallets: [], creditCards: [], deposits: [], portfolios: [],
   cicilan: [], txns: [], networth: [], goals: [], earmarks: [],
   budgets: [], expenseCats: [], incomeCats: [],
-  recurring: [], stats: null, statsPeriod: "", ledgerKindFilter: "",
+  recurring: [], recurringWarnings: [], stats: null, statsPeriod: "", ledgerKindFilter: "",
   tags: [], tagStats: [], ledgerTagFilter: "",
 };
 
@@ -122,6 +122,7 @@ function goalProgress(name) {
 async function loadAll() {
   WMAP = {}; DMAP = {}; PMAP = {}; GMAP = {}; CATMAP = {};
   if (!M.statsPeriod) M.statsPeriod = curMonth();
+  try { await api("/api/recurring/sweep", { method: "POST" }); } catch (e) {}
   var statsUrl = M.statsPeriod === "all" ? "/api/stats?period=all" : "/api/stats?month=" + encodeURIComponent(M.statsPeriod);
   var data = await Promise.all([
     api("/api/categories"), api("/api/wallets"), api("/api/credit-cards"),
@@ -129,11 +130,12 @@ async function loadAll() {
     api("/api/goals"), api("/api/budgets"), api("/api/movements"),
     api("/api/dashboard?period=" + dashPeriod), api("/api/net-worth"), api("/api/recurring"),
     api(statsUrl), api("/api/tags"), api("/api/stats/tags?period=all"),
+    api("/api/recurring/warnings"),
   ]);
   var cats = data[0], wallets = data[1], ccs = data[2], deps = data[3],
     ports = data[4], cics = data[5], goals = data[6], buds = data[7],
     txns = data[8], dash = data[9], nw = data[10], recur = data[11],
-    stats = data[12], tags = data[13], tagStats = data[14];
+    stats = data[12], tags = data[13], tagStats = data[14], warnings = data[15];
 
   cats.forEach(function (c) { CATMAP[c.name] = c.id; });
   M.expenseCats = cats.filter(function (c) { return c.type === "expense"; }).map(function (c) { return c.name; });
@@ -141,7 +143,7 @@ async function loadAll() {
 
   M.wallets = wallets.map(function (w) {
     WMAP[w.name] = w.id;
-    return { id: w.id, name: w.name, type: w.type, balance: w.balance, number: w.account_number, reconciliation: w.reconciliation, activity: w.activity };
+    return { id: w.id, name: w.name, type: w.type, balance: w.balance, number: w.account_number, initial_balance: w.initial_balance, audit: w.audit || [], reconciliation: w.reconciliation, activity: w.activity };
   });
 
   M.creditCards = ccs.map(function (c) {
@@ -192,7 +194,7 @@ async function loadAll() {
       id: t.id, date: t.date, cat: lbl, desc: t.description, amount: t.amount,
       method: t.payment_method, type: k, kind: k, label: lbl, status: t.status || "posted",
       category_id: t.category_id, src_kind: t.src_kind, src_id: t.src_id,
-      dst_kind: t.dst_kind, dst_id: t.dst_id, tags: t.tags || [],
+      dst_kind: t.dst_kind, dst_id: t.dst_id, recurring_id: t.recurring_id, tags: t.tags || [],
     };
   });
 
@@ -200,6 +202,7 @@ async function loadAll() {
     return { id: t.id, name: t.name, slug: t.slug, needs_review: t.needs_review, movement_count: t.movement_count || 0 };
   });
   M.tagStats = (tagStats && tagStats.tags) || [];
+  M.recurringWarnings = (warnings && warnings.warnings) || [];
 
   M.stats = stats;
   M.income = dash.income; M.expense = dash.expense; M.net = dash.sisa;
@@ -216,6 +219,7 @@ async function loadAll() {
       category_id: r.category_id, day_of_month: r.day_of_month, month_of_year: r.month_of_year,
       weekday: r.weekday, next_run: (r.next_run || "").slice(0, 10), active: r.active,
       src_kind: r.src_kind, src_id: r.src_id, dst_kind: r.dst_kind, dst_id: r.dst_id,
+      auto_post: r.auto_post || 0, kind: r.kind || null,
     };
   });
 }
@@ -988,46 +992,81 @@ function decodeAccount(v) {
   return { kind: p[0], id: Number(p[1]) };
 }
 function renderRecurring() {
-  var rows = M.recurring.map(function (r) {
-    var freqLabel = { monthly: "Monthly", yearly: "Yearly", weekly: "Weekly", daily: "Daily" }[r.frequency] || r.frequency;
-    var when = r.frequency === "yearly" ? "Day " + (r.day_of_month || "?") + " / month " + (r.month_of_year || "?")
-      : r.frequency === "monthly" ? "Day " + (r.day_of_month || "?") + " each month"
-      : r.frequency === "weekly" ? "Every week" : "Every day";
-    var catName = nameById(CATMAP, r.category_id) || "—";
-    return '<div class="card-row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">' +
+  var warningsHtml = (M.recurringWarnings || []).map(function (w) {
+    if (w.type === "phantom_pending") {
+      return '<div class="card p-3 mb-3" style="border-color:rgba(196,75,75,0.25);background:rgba(196,75,75,0.04);">' +
+        '<div class="text-xs font-semibold" style="color:var(--c-danger);">Peringatan gerakan hantu</div>' +
+        '<div class="text-xs mt-1" style="color:var(--c-sub);">' + esc(w.message) + ' ' + esc(w.description || "") + ' · Rp' + fmt(w.amount) + ' · ' + esc(w.date || "") + '</div>' +
+        '<div class="flex flex-wrap gap-2 mt-2">' +
+          '<button class="btn-primary px-3 py-1.5 rounded-lg text-xs min-h-[36px]" onclick="confirmMovement(' + w.movement_id + ')">Konfirmasi</button>' +
+          '<button class="px-3 py-1.5 rounded-lg text-xs min-h-[36px]" style="background:rgba(196,75,75,0.08);color:var(--c-danger);border:none;" onclick="deleteTransaction(' + w.movement_id + ')">Hapus</button>' +
+          (w.template_id ? '<button class="px-3 py-1.5 rounded-lg text-xs min-h-[36px]" style="background:rgba(53,88,114,0.08);color:var(--c-primary);border:none;" onclick="skipRecurring(' + w.template_id + ')">Lewati bulan ini</button>' : '') +
+        '</div></div>';
+    }
+    return '<div class="card p-3 mb-3" style="border-color:rgba(212,162,78,0.35);background:rgba(212,162,78,0.06);"><div class="text-xs font-semibold" style="color:var(--c-warning);">Peringatan berulang</div><div class="text-xs mt-1" style="color:var(--c-sub);">' + esc(w.message) + ' ' + esc(w.description || "") + '</div></div>';
+  }).join("");
+
+  var pendingHtml = M.txns.filter(function (t) { return t.status === "pending"; }).map(function (t) {
+    return '<div class="card-row" style="flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">' +
       '<div style="flex:1;min-width:0;">' +
-        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="font-semibold text-sm">' + esc(r.description || "(no description)") + '</span>' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="font-semibold text-sm">' + esc(t.desc || "Potongan bank") + '</span>' +
+          '<span class="text-[10px] px-2 py-0.5 rounded-full" style="background:rgba(212,162,78,0.12);color:var(--c-warning);">Menunggu konfirmasi</span></div>' +
+        '<div class="text-xs mt-0.5" style="color:var(--c-sub);">' + esc(t.date || "") + ' · ' + esc(t.label || kindMeta(t.kind).label) + '</div>' +
+      '</div>' +
+      '<div class="mono text-sm font-semibold flex-shrink-0">Rp' + fmt(t.amount) + '</div>' +
+      '<div class="flex gap-2 flex-shrink-0">' +
+        '<button class="btn-primary px-3 py-1.5 rounded-lg text-xs min-h-[36px]" onclick="confirmMovement(' + t.id + ')">Konfirmasi</button>' +
+        '<button class="px-3 py-1.5 rounded-lg text-xs min-h-[36px]" style="background:rgba(196,75,75,0.08);color:var(--c-danger);border:none;" onclick="deleteTransaction(' + t.id + ')">Hapus</button>' +
+      '</div></div>';
+  }).join("");
+
+  var rows = M.recurring.map(function (r) {
+    var freqLabel = { monthly: "Bulanan", yearly: "Tahunan", weekly: "Mingguan", daily: "Harian" }[r.frequency] || r.frequency;
+    var when = r.frequency === "yearly" ? "Hari " + (r.day_of_month || "?") + " bulan " + (r.month_of_year || "?")
+      : r.frequency === "monthly" ? "Hari " + (r.day_of_month || "?") + " tiap bulan"
+      : r.frequency === "weekly" ? "Tiap minggu" : "Tiap hari";
+    var catName = r.category_id ? nameById(CATMAP, r.category_id) : "—";
+    return '<div class="card-row" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">' +
+      '<div style="flex:1;min-width:0;">' +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span class="font-semibold text-sm">' + esc(r.description || "(tanpa deskripsi)") + '</span>' +
           '<span class="text-[10px] px-2 py-0.5 rounded-full" style="background:rgba(53,88,114,0.08);color:var(--c-primary);">' + freqLabel + '</span>' +
-          (r.active ? "" : '<span class="text-[10px] px-2 py-0.5 rounded-full" style="background:rgba(196,75,75,0.08);color:var(--c-danger);">Paused</span>') + '</div>' +
+          (r.auto_post ? '' : '<span class="text-[10px] px-2 py-0.5 rounded-full" style="background:rgba(212,162,78,0.12);color:var(--c-warning);">Tunggu konfirmasi</span>') +
+          (r.active ? "" : '<span class="text-[10px] px-2 py-0.5 rounded-full" style="background:rgba(196,75,75,0.08);color:var(--c-danger);">Dijeda</span>') + '</div>' +
         '<div class="text-xs mt-0.5 truncate" style="color:var(--c-sub);">' + when + ' · ' + esc(accountLabel(r.src_kind, r.src_id)) + ' → ' + esc(accountLabel(r.dst_kind, r.dst_id)) + ' · ' + esc(catName) + '</div>' +
       '</div>' +
       '<div class="text-right flex-shrink-0"><div class="mono text-sm font-semibold">Rp' + fmt(r.amount) + '</div>' +
-        '<div class="text-[10px]" style="color:var(--c-sub);">next ' + esc(r.next_run || "—") + '</div></div>' +
+        '<div class="text-[10px]" style="color:var(--c-sub);">berikutnya ' + esc(r.next_run || "—") + '</div></div>' +
       '<div class="flex gap-1 flex-shrink-0">' +
-        '<button onclick="toggleRecurring(' + r.id + "," + (r.active ? 0 : 1) + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);" title="' + (r.active ? "Pause" : "Resume") + '" aria-label="' + (r.active ? "Pause" : "Resume") + ' recurring"><i data-lucide="' + (r.active ? "pause" : "play") + '" class="w-4 h-4"></i></button>' +
-        '<button onclick="deleteRecurring(' + r.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-danger);" title="Delete" aria-label="Delete recurring"><i data-lucide="trash-2" class="w-4 h-4"></i></button>' +
+        '<button onclick="skipRecurring(' + r.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);" title="Lewati bulan ini" aria-label="Lewati bulan ini"><i data-lucide="skip-forward" class="w-4 h-4"></i></button>' +
+        '<button onclick="toggleRecurring(' + r.id + "," + (r.active ? 0 : 1) + ')" style="background:none;border:none;cursor:pointer;color:var(--c-sub);" title="' + (r.active ? "Jeda" : "Lanjut") + '" aria-label="' + (r.active ? "Jeda" : "Lanjut") + ' berulang"><i data-lucide="' + (r.active ? "pause" : "play") + '" class="w-4 h-4"></i></button>' +
+        '<button onclick="deleteRecurring(' + r.id + ')" style="background:none;border:none;cursor:pointer;color:var(--c-danger);" title="Hapus" aria-label="Hapus berulang"><i data-lucide="trash-2" class="w-4 h-4"></i></button>' +
       '</div>' +
     '</div>';
   }).join("");
   return '<h1 class="text-2xl font-bold" style="color: var(--c-primary);">Recurring</h1>' +
-    '<p class="page-subtitle">Automatic movements — bills, savings transfers, debt payments. Due items materialize when the dashboard loads.</p>' +
-    '<div class="flex justify-end mb-4"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center gap-1.5" onclick="showAddRecurring()"><i data-lucide="plus" class="w-4 h-4"></i> Add Recurring</button></div>' +
-    (rows || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">No recurring templates yet</span></div>');
+    '<p class="page-subtitle">Gerakan berulang untuk tagihan, transfer tabungan, dan cicilan. Sapuan berjalan saat halaman dibuka. Potongan bank menunggu konfirmasi.</p>' +
+    '<div class="flex justify-end mb-4"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center gap-1.5 min-h-[44px]" onclick="showAddRecurring()"><i data-lucide="plus" class="w-4 h-4"></i> Tambah Berulang</button></div>' +
+    warningsHtml +
+    (pendingHtml ? '<div class="section-title">Menunggu Konfirmasi</div>' + pendingHtml : '') +
+    '<div class="section-title">Template Berulang</div>' +
+    (rows || '<div class="card-row"><span class="text-xs" style="color:var(--c-sub);">Belum ada template berulang</span></div>');
 }
 function showAddRecurring() {
-  var freqOpts = opt("monthly", "Monthly", "monthly") + opt("yearly", "Yearly") + opt("weekly", "Weekly") + opt("daily", "Daily");
-  var catOpts = '<option value="">— none —</option>' +
-    M.expenseCats.map(function (n) { return opt(catId(n), "Expense · " + n); }).join("") +
-    M.incomeCats.map(function (n) { return opt(catId(n), "Income · " + n); }).join("");
-  openModal("Add Recurring", '<div style="display:flex;flex-direction:column;gap:12px;">' +
-    fld("rcDesc", "Description", inp("text")) +
-    '<div class="grid grid-cols-2 gap-3">' + fld("rcAmount", "Amount (IDR)", inp("number")) + fld("rcFreq", "Frequency", sel(freqOpts)) + '</div>' +
-    '<div class="grid grid-cols-2 gap-3">' + fld("rcDay", "Day of month (1–31)", inp("number")) + fld("rcMonth", "Month of year (1–12, yearly only)", inp("number")) + '</div>' +
-    fld("rcCat", "Category", sel(catOpts)) +
-    fld("rcSrc", "From (source)", sel(accountOptions("outside"))) +
-    fld("rcDst", "To (destination)", sel(accountOptions("outside"))) +
-    fld("rcNext", "First run date", inp("date").replace('value=""', ""), today()) +
-    saveBtn("Save Recurring", "saveRecurring()") + "</div>");
+  var freqOpts = opt("monthly", "Bulanan", "monthly") + opt("yearly", "Tahunan") + opt("weekly", "Mingguan") + opt("daily", "Harian");
+  var catOpts = '<option value="">— kosong —</option>' +
+    M.expenseCats.map(function (n) { return opt(catId(n), "Pengeluaran · " + n); }).join("") +
+    M.incomeCats.map(function (n) { return opt(catId(n), "Pemasukan · " + n); }).join("");
+  var autoOpts = opt("1", "Langsung catat (posted)", "1") + opt("0", "Tunggu konfirmasi (pending)", "0");
+  openModal("Tambah Berulang", '<div style="display:flex;flex-direction:column;gap:12px;">' +
+    fld("rcDesc", "Deskripsi", inp("text")) +
+    '<div class="grid grid-cols-2 gap-3">' + fld("rcAmount", "Jumlah (IDR)", inp("number")) + fld("rcFreq", "Frekuensi", sel(freqOpts)) + '</div>' +
+    '<div class="grid grid-cols-2 gap-3">' + fld("rcDay", "Tanggal (1–31)", inp("number")) + fld("rcMonth", "Bulan (1–12, tahunan)", inp("number")) + '</div>' +
+    fld("rcCat", "Kategori", sel(catOpts)) +
+    fld("rcSrc", "Dari (sumber)", sel(accountOptions("outside"))) +
+    fld("rcDst", "Ke (tujuan)", sel(accountOptions("outside"))) +
+    fld("rcAuto", "Status awal", sel(autoOpts)) +
+    fld("rcNext", "Tanggal jalan pertama", inp("date").replace('value=""', ""), today()) +
+    saveBtn("Simpan Berulang", "saveRecurring()") + "</div>");
 }
 async function saveRecurring() {
   var src = decodeAccount(document.getElementById("rcSrc").value);
@@ -1041,19 +1080,30 @@ async function saveRecurring() {
     month_of_year: freq === "yearly" ? (parseInt(document.getElementById("rcMonth").value) || null) : null,
     category_id: document.getElementById("rcCat").value ? Number(document.getElementById("rcCat").value) : null,
     src_kind: src.kind, src_id: src.id, dst_kind: dst.kind, dst_id: dst.id,
+    auto_post: document.getElementById("rcAuto").value === "1" ? 1 : 0,
     next_run: document.getElementById("rcNext").value || today(),
   };
-  if (!body.amount || body.amount <= 0) return toast("Amount required", true);
-  if (!body.src_kind && !body.dst_kind) return toast("Pick at least one real account (not both Outside)", true);
-  if (freq === "yearly" && !body.month_of_year) return toast("Yearly needs month of year", true);
-  try { await api("/api/recurring", { method: "POST", body: body }); closeModal(); await reload("recurring"); toast("Saved"); } catch (e) { toast(e.message, true); }
+  if (!body.amount || body.amount <= 0) return toast("Jumlah wajib diisi", true);
+  if (!body.src_kind && !body.dst_kind) return toast("Pilih minimal satu akun nyata", true);
+  if (freq === "yearly" && !body.month_of_year) return toast("Tahunan perlu bulan", true);
+  try { await api("/api/recurring", { method: "POST", body: body }); closeModal(); await reload("recurring"); toast("Tersimpan"); } catch (e) { toast(e.message, true); }
 }
 async function toggleRecurring(id, active) {
-  try { await api("/api/recurring/" + id, { method: "PUT", body: { active: active } }); await reload("recurring"); toast(active ? "Resumed" : "Paused"); } catch (e) { toast(e.message, true); }
+  try { await api("/api/recurring/" + id, { method: "PUT", body: { active: active } }); await reload("recurring"); toast(active ? "Dilanjutkan" : "Dijeda"); } catch (e) { toast(e.message, true); }
+}
+async function skipRecurring(id) {
+  var r = M.recurring.find(function (x) { return x.id === id; });
+  if (!r) return;
+  var d = (r.next_run || today()).slice(0, 10);
+  var period = r.frequency === "monthly" ? d.slice(0, 7) : r.frequency === "yearly" ? d.slice(0, 4) : d;
+  try { await api("/api/recurring/" + id + "/skip", { method: "POST", body: { period: period } }); await reload("recurring"); toast("Bulan ini dilewati"); } catch (e) { toast(e.message, true); }
+}
+async function confirmMovement(id) {
+  try { await api("/api/movements/" + id + "/confirm", { method: "POST" }); await reload("recurring"); toast("Gerakan dikonfirmasi"); } catch (e) { toast(e.message, true); }
 }
 async function deleteRecurring(id) {
-  if (!confirm("Delete this recurring template? Already-created movements are kept.")) return;
-  try { await api("/api/recurring/" + id, { method: "DELETE" }); await reload("recurring"); toast("Deleted"); } catch (e) { toast(e.message, true); }
+  if (!confirm("Hapus template berulang ini? Gerakan yang sudah dibuat tetap ada.")) return;
+  try { await api("/api/recurring/" + id, { method: "DELETE" }); await reload("recurring"); toast("Terhapus"); } catch (e) { toast(e.message, true); }
 }
 
 /* ── NET WORTH ── */
@@ -1198,10 +1248,15 @@ function renderWallets() {
       var lbl = t.label || km.label;
       return '<div class="flex items-center gap-2 py-1.5 text-[11px] min-w-0" style="border-bottom:1px solid rgba(53,88,114,0.04);"><span class="mono flex-shrink-0" style="color:var(--c-sub);width:44px;">' + (t.date || "").slice(5) + '</span><i data-lucide="' + icon + '" class="w-3 h-3 flex-shrink-0" style="color:' + (isIn ? "var(--c-success)" : "var(--c-danger)") + ';"></i><span class="flex-1 min-w-0 truncate" style="color:var(--c-sub);">' + esc(t.description || lbl) + '</span><span class="text-[10px] flex-shrink-0 hidden sm:inline" style="color:var(--c-sub);">' + esc(lbl) + '</span><span class="mono font-medium flex-shrink-0 ' + (isIn ? "text-[#4A8C6F]" : "text-[#C44B4B]") + '">' + (isIn ? "+" : "−") + "Rp" + fmt(t.amount) + "</span></div>";
     }).join("");
+    var auditRows = (w.audit || []).map(function (a) {
+      return '<div class="py-1.5 text-[11px]" style="border-bottom:1px solid rgba(53,88,114,0.04);overflow-wrap:anywhere;">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2"><span class="mono" style="color:var(--c-sub);">' + esc((a.created_at || "").slice(0, 10)) + '</span><span class="mono font-medium">Rp' + fmt(a.old_value) + ' → Rp' + fmt(a.new_value) + '</span></div>' +
+        '<div style="color:var(--c-sub);">' + esc(a.reason) + ' · ' + esc(a.actor || "web") + '</div></div>';
+    }).join("");
     return '<div class="card p-4 mb-3" onclick="toggleWalletDetail(this)" style="cursor:pointer;">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;"><div style="display:flex;align-items:center;gap:10px;"><div style="width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:' + iconBg + ';"><i data-lucide="' + walletIcon + '" class="w-4 h-4" style="color:' + iconColor + ';"></i></div><div><div class="text-sm font-semibold">' + esc(w.name) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + esc(w.number || w.type) + "</div></div></div>" +
       '<div class="text-right"><div class="mono text-base font-bold ' + (isNeg ? "text-c-danger" : "text-c-success") + '">Rp' + fmt(Math.abs(bal)) + '</div><div class="text-[10px]" style="color:var(--c-sub);">' + (isNeg ? "deficit" : "available") + '</div></div><button class="flex-shrink-0 p-2" style="color:var(--c-sub);background:none;border:none;cursor:pointer;" onclick="event.stopPropagation();showWalletActions(' + idx + ')" aria-label="Wallet actions"><i data-lucide="ellipsis-vertical" class="w-4 h-4"></i></button></div>' +
-      '<div class="wallet-detail" style="display:none;margin-top:16px;padding-top:12px;border-top:1px solid var(--c-border);"><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Reconciliation</div><div class="grid grid-cols-2 gap-2 mb-3"><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Income</span><span class="mono text-c-success">+Rp' + fmt(bd.income || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Transfers In</span><span class="mono text-c-success">+Rp' + fmt(bd.transfersIn || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Expenses</span><span class="mono text-c-danger">−Rp' + fmt(bd.expenses || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Transfers Out</span><span class="mono text-c-danger">−Rp' + fmt(bd.transfersOut || 0) + '</span></div></div><div class="flex justify-between text-xs font-semibold px-2 py-2 rounded mb-3" style="background:rgba(53,88,114,0.04);"><span>Net Balance</span><span class="mono ' + (bal >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(Math.abs(bal)) + '</span></div><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Activity</div>' + (txnRows || '<div class="text-xs" style="color:var(--c-sub);">No transactions yet</div>') + "</div></div>";
+      '<div class="wallet-detail" style="display:none;margin-top:16px;padding-top:12px;border-top:1px solid var(--c-border);"><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Reconciliation</div><div class="grid grid-cols-2 gap-2 mb-3"><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Income</span><span class="mono text-c-success">+Rp' + fmt(bd.income || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(74,140,111,0.04);"><span style="color:var(--c-sub);">Transfers In</span><span class="mono text-c-success">+Rp' + fmt(bd.transfersIn || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Expenses</span><span class="mono text-c-danger">−Rp' + fmt(bd.expenses || 0) + '</span></div><div class="flex justify-between text-[11px] px-2 py-1 rounded" style="background:rgba(196,75,75,0.04);"><span style="color:var(--c-sub);">Transfers Out</span><span class="mono text-c-danger">−Rp' + fmt(bd.transfersOut || 0) + '</span></div></div><div class="flex justify-between text-xs font-semibold px-2 py-2 rounded mb-3" style="background:rgba(53,88,114,0.04);"><span>Net Balance</span><span class="mono ' + (bal >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(Math.abs(bal)) + '</span></div><div class="text-[10px] font-semibold uppercase mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Activity</div>' + (txnRows || '<div class="text-xs" style="color:var(--c-sub);">No transactions yet</div>') + '<div class="text-[10px] font-semibold uppercase mt-3 mb-2" style="color:var(--c-sub);letter-spacing:0.05em;">Riwayat Saldo Awal</div>' + (auditRows || '<div class="text-xs" style="color:var(--c-sub);">Belum ada perubahan saldo awal</div>') + "</div></div>";
   }).join("");
   return '<h1 class="text-2xl font-bold" style="color:var(--c-primary);">Wallets</h1><p class="page-subtitle">Track balances — income, expenses, and transfers — all reconcilable</p>' +
     '<div class="card p-4 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"><div><div class="text-[10px] uppercase" style="color:var(--c-sub);">Total Liquid</div><div class="mono text-lg font-bold ' + (totalLiquid >= 0 ? "text-c-success" : "text-c-danger") + '">Rp' + fmt(Math.abs(totalLiquid)) + '</div></div><div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto"><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showAddWallet()"><i data-lucide="plus" class="w-4 h-4"></i> Add Wallet</button><button class="btn-primary px-4 py-2 rounded-lg text-sm flex items-center justify-center gap-1.5" onclick="showTransfer()"><i data-lucide="arrow-left-right" class="w-4 h-4"></i> Transfer</button></div></div>' +
@@ -1296,30 +1351,42 @@ function updateMovementFormFields() {
   var dstWrap = document.getElementById("mfDstWrap");
   var catWrap = document.getElementById("mfCatWrap");
   var catEl = document.getElementById("mfCat");
-  if (srcWrap) srcWrap.style.display = (t === "expense" || t === "transfer") ? "block" : "none";
-  if (dstWrap) dstWrap.style.display = (t === "income" || t === "transfer") ? "block" : "none";
-  if (catWrap) catWrap.style.display = (t === "income" || t === "expense") ? "block" : "none";
-  if (catEl && (t === "income" || t === "expense")) {
-    var list = t === "income" ? M.incomeCats : M.expenseCats;
+  var adjWrap = document.getElementById("mfAdjWrap");
+  var adjEl = document.getElementById("mfAdjDir");
+  var isAdj = t === "adjustment";
+  var isInterest = t === "interest";
+  var dir = adjEl ? adjEl.value : "in";
+  if (adjWrap) adjWrap.style.display = isAdj ? "block" : "none";
+  if (srcWrap) srcWrap.style.display = (t === "expense" || t === "transfer" || (isAdj && dir === "out")) ? "block" : "none";
+  if (dstWrap) dstWrap.style.display = (t === "income" || t === "transfer" || isInterest || (isAdj && dir === "in")) ? "block" : "none";
+  if (catWrap) catWrap.style.display = (t === "income" || t === "expense" || isInterest) ? "block" : "none";
+  if (catEl && (t === "income" || t === "expense" || isInterest)) {
+    var list = t === "expense" ? M.expenseCats : M.incomeCats;
     var cur = catEl.value;
-    catEl.innerHTML = list.map(function (c) {
+    var opts = isInterest ? '<option value="">— kosong —</option>' : "";
+    opts += list.map(function (c) {
       return '<option value="' + esc(c) + '" ' + (cur === c ? "selected" : "") + ">" + esc(c) + "</option>";
     }).join("");
+    catEl.innerHTML = opts;
+    if (cur) catEl.value = cur;
   }
 }
 
 function showAddTransaction(editId) {
   var t = editId ? M.txns.find(function (x) { return x.id === editId; }) : null;
   var initType = "expense";
+  var knownTypes = ["expense", "income", "transfer", "adjustment", "interest"];
   if (t) {
-    if (t.kind === "income") initType = "income";
-    else if (t.kind === "transfer") initType = "transfer";
+    if (knownTypes.indexOf(t.kind) !== -1) initType = t.kind;
+    else if (t.dst_kind && !t.src_kind) initType = "income";
     else initType = "expense";
   }
-  var cats = initType === "income" ? M.incomeCats : M.expenseCats;
-  var catOpts = cats.map(function (c) {
-    return '<option value="' + esc(c) + '" ' + (t && t.label === c ? "selected" : "") + ">" + esc(c) + "</option>";
+  var cats = initType === "expense" ? M.expenseCats : M.incomeCats;
+  var catOpts = (initType === "interest" ? '<option value="">— kosong —</option>' : "") + cats.map(function (c) {
+    var selCat = t && ((t.category_id && nameById(CATMAP, t.category_id) === c) || (!t.category_id && initType === "income" && t.label === c));
+    return '<option value="' + esc(c) + '" ' + (selCat ? "selected" : "") + ">" + esc(c) + "</option>";
   }).join("");
+  var adjDir = t && t.kind === "adjustment" ? (t.src_kind === "wallet" ? "out" : "in") : "in";
   var srcWalletOpts = M.wallets.map(function (w) {
     var selAttr = t && t.src_kind === "wallet" && t.src_id === w.id ? "selected" : "";
     return '<option value="wallet:' + w.id + '" ' + selAttr + ">" + esc(w.name) + "</option>";
@@ -1343,14 +1410,17 @@ function showAddTransaction(editId) {
           '<option value="expense" ' + (initType === "expense" ? "selected" : "") + '>Pengeluaran</option>' +
           '<option value="income" ' + (initType === "income" ? "selected" : "") + '>Pemasukan</option>' +
           '<option value="transfer" ' + (initType === "transfer" ? "selected" : "") + '>Transfer</option>' +
+          '<option value="adjustment" ' + (initType === "adjustment" ? "selected" : "") + '>Penyesuaian saldo</option>' +
+          '<option value="interest" ' + (initType === "interest" ? "selected" : "") + '>Bunga bank</option>' +
         "</select></div>" +
         '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tanggal</label><input type="date" id="mfDate" value="' + (t ? t.date : today()) + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"></div>' +
       "</div>" +
+      '<div id="mfAdjWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Arah Penyesuaian</label><select id="mfAdjDir" onchange="updateMovementFormFields()" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><option value="in" ' + (adjDir === "in" ? "selected" : "") + '>Tambah saldo (dari luar ke dompet)</option><option value="out" ' + (adjDir === "out" ? "selected" : "") + '>Kurangi saldo (dari dompet ke luar)</option></select></div>' +
       '<div id="mfSrcWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Sumber</label><select id="mfSrcWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + srcWalletOpts + '</select><p id="mfSrcWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div id="mfDstWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Dompet Tujuan</label><select id="mfDstWallet" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + dstWalletOpts + '</select><p id="mfDstWalletErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<div id="mfCatWrap"><label class="block text-xs mb-1" style="color:var(--c-sub);">Kategori</label><select id="mfCat" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' + catOpts + "</select></div>" +
       '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Tag</label><input type="text" list="mfTagList" id="mfTags" value="' + esc(t && t.tags ? t.tags.map(function (x) { return x.name; }).join(", ") : "") + '" oninput="setFieldError(\'mfTags\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);" placeholder="Contoh: LUPA, Project Contoh 2026"><datalist id="mfTagList">' + M.tags.map(function (tg) { return '<option value="' + esc(tg.name) + '"></option>'; }).join("") + '</datalist><p id="mfTagsErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
-      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Catatan</label><input type="text" id="mfNotes" value="' + esc(t ? (t.desc || "") : "") + '" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Catatan</label><input type="text" id="mfNotes" value="' + esc(t ? (t.desc || "") : "") + '" oninput="setFieldError(\'mfNotes\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);"><p id="mfNotesErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
       '<button id="mfSubmitBtn" class="btn-primary w-full min-h-[44px] rounded-lg text-sm" onclick="saveTransaction(' + (editId || "0") + ')">' + (t ? "Simpan" : "Tambah Gerakan") + "</button>" +
     "</div>"
   );
@@ -1408,6 +1478,34 @@ async function saveTransaction(id) {
       setFieldError("mfDstWallet", "Dompet tujuan harus berbeda dari dompet sumber.");
       return;
     }
+  } else if (mode === "adjustment") {
+    var adjDir = document.getElementById("mfAdjDir").value;
+    if (adjDir === "out") {
+      src = parseAccountRef(document.getElementById("mfSrcWallet").value);
+      if (!src.kind || !src.id) {
+        setFieldError("mfSrcWallet", "Pilih dompet sumber.");
+        return;
+      }
+    } else {
+      dst = parseAccountRef(document.getElementById("mfDstWallet").value);
+      if (!dst.kind || !dst.id) {
+        setFieldError("mfDstWallet", "Pilih dompet tujuan.");
+        return;
+      }
+    }
+    if (!(document.getElementById("mfNotes").value || "").trim()) {
+      setFieldError("mfNotes", "Alasan penyesuaian wajib diisi.");
+      return;
+    }
+    categoryId = null;
+  } else if (mode === "interest") {
+    dst = parseAccountRef(document.getElementById("mfDstWallet").value);
+    if (!dst.kind || !dst.id) {
+      setFieldError("mfDstWallet", "Pilih dompet tujuan.");
+      return;
+    }
+    var catVal = document.getElementById("mfCat").value;
+    categoryId = catVal ? (catId(catVal) || null) : null;
   }
 
   var tagsRaw = (document.getElementById("mfTags")?.value || "");
@@ -1425,6 +1523,7 @@ async function saveTransaction(id) {
     tags: tags,
     create_missing_tags: true,
   };
+  if (mode === "adjustment" || mode === "interest") body.kind = mode;
 
   var btn = document.getElementById("mfSubmitBtn");
   if (btn) { btn.disabled = true; btn.textContent = "Menyimpan..."; }
@@ -1440,6 +1539,11 @@ async function saveTransaction(id) {
     } else if (e.field === "tags") {
       setFieldError("mfTags", e.message);
       document.getElementById("mfTags").focus();
+    } else if (e.field === "description") {
+      setFieldError("mfNotes", e.message);
+      document.getElementById("mfNotes").focus();
+    } else if (e.field === "category_id") {
+      toast(e.message, true);
     } else {
       toast(e.message, true);
     }
@@ -1742,8 +1846,57 @@ async function doWalletExpense(id) {
   var amt = parseInt(document.getElementById("weAmt").value) || 0; if (!amt) return;
   try { var r = await api("/api/wallets/" + id + "/expense", { method: "POST", body: { amount: amt, category_id: catId(document.getElementById("weCat").value), date: document.getElementById("weDate").value, description: document.getElementById("weDesc").value } }); closeModal(); if (r.warning) { await reload("wallets"); alert("Warning: Spending Rp" + fmt(r.warning.amount) + " exceeds free balance (Rp" + fmt(r.warning.free) + "). Rp" + fmt(r.warning.into) + " will come from earmarked goals: " + (r.warning.impactedGoals.join(", ") || "none")); } else { await reload("wallets"); toast("Saved"); } } catch (e) { toast(e.message, true); }
 }
-function showEditWallet(idx) { var w = M.wallets[idx]; if (!w) return; openModal("Edit " + w.name, '<div style="display:flex;flex-direction:column;gap:12px;">' + fld("ewName", "Name", inp("text"), w.name) + fld("ewNum", "Account Number", inp("text"), w.number || "") + saveBtn("Save", "doEditWallet(" + w.id + ")") + '<button class="w-full py-2 rounded-lg text-sm font-medium" style="background:rgba(196,75,75,0.08);color:var(--c-danger);" onclick="deleteWallet(' + w.id + ')">Delete Wallet</button>' + "</div>"); }
-async function doEditWallet(id) { var body = { name: document.getElementById("ewName").value, account_number: document.getElementById("ewNum").value }; try { await api("/api/wallets/" + id, { method: "PUT", body: body }); closeModal(); await reload("wallets"); toast("Saved"); } catch (e) { toast(e.message, true); } }
+function showEditWallet(idx) {
+  var w = M.wallets[idx]; if (!w) return;
+  var auditRows = (w.audit || []).map(function (a) {
+    return '<div class="py-1.5 text-[11px]" style="border-bottom:1px solid rgba(53,88,114,0.04);overflow-wrap:anywhere;">' +
+      '<div class="flex flex-wrap items-center justify-between gap-2"><span class="mono" style="color:var(--c-sub);">' + esc((a.created_at || "").slice(0, 10)) + '</span><span class="mono font-medium">Rp' + fmt(a.old_value) + ' → Rp' + fmt(a.new_value) + '</span></div>' +
+      '<div style="color:var(--c-sub);">' + esc(a.reason) + ' · ' + esc(a.actor || "web") + '</div></div>';
+  }).join("");
+  openModal("Edit " + w.name,
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      fld("ewName", "Nama Dompet", inp("text"), w.name) +
+      fld("ewNum", "Nomor Rekening", inp("text"), w.number || "") +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Saldo Awal (IDR)</label>' +
+        '<input type="text" inputmode="numeric" id="ewBalance" value="' + esc(w.initial_balance != null ? w.initial_balance : "") + '" oninput="setFieldError(\'ewBalance\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' +
+        '<p id="ewBalanceErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
+      '<div><label class="block text-xs mb-1" style="color:var(--c-sub);">Alasan Perubahan Saldo Awal</label>' +
+        '<input type="text" id="ewReason" placeholder="Contoh: koreksi saldo awal dari mutasi bank" oninput="setFieldError(\'ewReason\', \'\')" class="w-full px-3 min-h-[44px] rounded-lg border text-sm" style="border-color:var(--c-focus);background:#fff;color:var(--c-ink);">' +
+        '<p id="ewReasonErr" class="text-xs mt-1" style="color:var(--c-danger);display:none;"></p></div>' +
+      '<div><div class="text-[10px] font-semibold uppercase mb-1" style="color:var(--c-sub);letter-spacing:0.05em;">Riwayat Saldo Awal</div>' +
+        '<div class="card p-2" style="max-height:160px;overflow-y:auto;">' + (auditRows || '<div class="text-xs" style="color:var(--c-sub);">Belum ada perubahan saldo awal</div>') + '</div></div>' +
+      saveBtn("Simpan", "doEditWallet(" + w.id + ")") +
+      '<button class="w-full py-2 rounded-lg text-sm font-medium" style="background:rgba(196,75,75,0.08);color:var(--c-danger);" onclick="deleteWallet(' + w.id + ')">Hapus Dompet</button>' +
+    "</div>");
+}
+async function doEditWallet(id) {
+  var w = M.wallets.find(function (x) { return x.id === id; });
+  var body = { name: document.getElementById("ewName").value, account_number: document.getElementById("ewNum").value };
+  var rawBal = (document.getElementById("ewBalance").value || "").trim().replace(/\./g, "");
+  var reason = (document.getElementById("ewReason").value || "").trim();
+  var newBal = rawBal ? Number(rawBal) : null;
+  var changed = w && newBal !== null && newBal !== Number(w.initial_balance);
+  if (changed || reason) {
+    if (!rawBal || !/^\d+$/.test(rawBal) || !Number.isSafeInteger(newBal) || newBal <= 0) {
+      setFieldError("ewBalance", "Saldo awal harus angka bulat rupiah lebih dari 0.");
+      return;
+    }
+    if (!reason) {
+      setFieldError("ewReason", "Alasan perubahan wajib diisi.");
+      return;
+    }
+    body.initial_balance = newBal;
+    body.reason = reason;
+  }
+  try {
+    await api("/api/wallets/" + id, { method: "PUT", body: body });
+    closeModal(); await reload("wallets"); toast("Tersimpan");
+  } catch (e) {
+    if (e.field === "reason") setFieldError("ewReason", e.message);
+    else if (e.field === "initial_balance") setFieldError("ewBalance", e.message);
+    else toast(e.message, true);
+  }
+}
 async function deleteWallet(id) { if (!confirm("Delete this wallet? Linked transactions and earmarks will be deleted.")) return; try { await api("/api/wallets/" + id, { method: "DELETE" }); closeModal(); await reload("wallets"); toast("Deleted"); } catch (e) { toast(e.message, true); } }
 function showAddWallet() { var typeOpts = '<option value="bank">Bank</option><option value="e-wallet">E-Wallet</option><option value="cash">Cash</option>'; openModal("Add Wallet", '<div style="display:flex;flex-direction:column;gap:12px;">' + fld("awName", "Name", inp("text")) + fld("awType", "Type", sel(typeOpts)) + fld("awNum", "Account Number", inp("text")) + fld("awBal", "Initial Balance (IDR)", inp("number")) + saveBtn("Create Wallet", "saveWallet()") + '</div>'); }
 async function saveWallet() { var name = document.getElementById("awName").value, type = document.getElementById("awType").value, num = document.getElementById("awNum").value, bal = parseInt(document.getElementById("awBal").value) || 0; if (!name) return toast("Name required", true); try { await api("/api/wallets", { method: "POST", body: { name: name, type: type, account_number: num, initial_balance: bal } }); closeModal(); await reload("wallets"); toast("Created"); } catch (e) { toast(e.message, true); } }

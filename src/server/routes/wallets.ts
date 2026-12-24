@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import type { AppContext, Bindings, Variables } from "../types";
+import { actor, type AppContext, type Bindings, type Variables } from "../types";
 import {
   accountBalance,
   parseAmount,
@@ -80,9 +80,19 @@ app.get("/", async (c: AppContext) => {
       };
     });
 
+    const auditRes = await c.env.DB.prepare(
+      `SELECT id, old_value, new_value, reason, actor, created_at
+       FROM wallet_balance_audit
+       WHERE user_id=? AND wallet_id=?
+       ORDER BY created_at DESC, id DESC`
+    )
+      .bind(uid, w.id)
+      .all<any>();
+
     out.push({
       ...w,
       balance,
+      audit: auditRes.results,
       earmarked,
       free: balance - earmarked,
       reconciliation: { income, transfersIn, expenses, transfersOut },
@@ -118,14 +128,49 @@ app.put("/:id", async (c: AppContext) => {
   const body = await c.req.json();
 
   if (body.initial_balance !== undefined) {
-    return c.json(
-      {
-        error: "Perubahan initial_balance belum didukung pada fase ini.",
-        code: "field_not_supported",
-        field: "initial_balance",
-      },
-      400
-    );
+    const amt = parseAmount(body.initial_balance, "initial_balance");
+    if (!amt.ok) {
+      return c.json({ error: amt.error, code: amt.code, field: amt.field }, 400);
+    }
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    if (!reason) {
+      return c.json(
+        {
+          error: "Alasan perubahan saldo awal wajib diisi.",
+          code: "reason_required",
+          field: "reason",
+        },
+        400
+      );
+    }
+    const wallet = await c.env.DB.prepare(
+      "SELECT id, initial_balance FROM wallets WHERE id=? AND user_id=?"
+    )
+      .bind(id, uid)
+      .first<{ id: number; initial_balance: number }>();
+    if (!wallet) return notFound(c);
+
+    const oldValue = Number(wallet.initial_balance);
+    const newValue = amt.value;
+    const updateStmt =
+      body.name !== undefined
+        ? c.env.DB.prepare(
+            "UPDATE wallets SET name=?, account_number=?, initial_balance=? WHERE id=? AND user_id=?"
+          ).bind(body.name, body.account_number ?? null, newValue, id, uid)
+        : c.env.DB.prepare(
+            "UPDATE wallets SET initial_balance=? WHERE id=? AND user_id=?"
+          ).bind(newValue, id, uid);
+    const auditStmt = c.env.DB.prepare(
+      `INSERT INTO wallet_balance_audit (user_id, wallet_id, old_value, new_value, reason, actor)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(uid, wallet.id, oldValue, newValue, reason, actor(c));
+    await c.env.DB.batch([updateStmt, auditStmt]);
+    return c.json({
+      success: true,
+      old_value: oldValue,
+      new_value: newValue,
+      initial_balance: newValue,
+    });
   }
 
   const res = await c.env.DB.prepare(

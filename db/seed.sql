@@ -90,11 +90,12 @@ INSERT INTO budgets (user_id, category_id, budget_amount, month) VALUES
   (1, 10, 1500000, '2026-06');  -- Shopping
 
 -- ── Recurring templates ───────────────────────────────────────
-INSERT INTO recurring_templates (id, user_id, frequency, day_of_month, month_of_year, weekday, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, next_run, active) VALUES
-  (1, 1, 'monthly', 25, NULL, NULL, 15000000, 'Salary',           1, NULL, NULL, 'wallet', 1, '2026-07-25', 1),
-  (2, 1, 'monthly',  5, NULL, NULL,  3000000, 'Rent',             8, 'wallet', 1, NULL,     NULL, '2026-07-05', 1),
-  (3, 1, 'monthly', 10, NULL, NULL,  1200000, 'Utilities',        6, 'wallet', 1, NULL,     NULL, '2026-07-10', 1),
-  (4, 1, 'monthly', 15, NULL, NULL,  4000000, 'Car Loan Payment', 11,'wallet', 1, 'cicilan', 1, '2026-07-15', 1);
+INSERT INTO recurring_templates (id, user_id, frequency, day_of_month, month_of_year, weekday, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, next_run, active, auto_post, kind) VALUES
+  (1, 1, 'monthly', 25, NULL, NULL, 15000000, 'Salary',           1, NULL, NULL, 'wallet', 1, '2026-07-25', 1, 1, 'income'),
+  (2, 1, 'monthly',  5, NULL, NULL,  3000000, 'Rent',             8, 'wallet', 1, NULL,     NULL, '2026-07-05', 1, 1, 'expense'),
+  (3, 1, 'monthly', 10, NULL, NULL,  1200000, 'Utilities',        6, 'wallet', 1, NULL,     NULL, '2026-07-10', 1, 1, 'expense'),
+  (4, 1, 'monthly', 15, NULL, NULL,  4000000, 'Car Loan Payment', 11,'wallet', 1, 'cicilan', 1, '2026-07-15', 1, 1, 'cicilan_payment'),
+  (5, 1, 'monthly',  5, NULL, NULL,   150000, 'BPJS',             6, 'wallet', 1, NULL,     NULL, '2027-01-05', 1, 0, 'expense');
 
 -- ── Movements: prior months (net-worth trend history) ─────────
 -- February 2026
@@ -187,3 +188,17 @@ INSERT INTO movement_tags (movement_id, tag_id)
   SELECT id, 1 FROM movements WHERE user_id=1 AND description IN ('Rent June', 'Pharmacy', 'Weekly groceries');
 INSERT INTO movement_tags (movement_id, tag_id)
   SELECT id, 4 FROM movements WHERE user_id=1 AND description='Shopping';
+
+-- ── Phase 2 mock data ─────────────────────────────────────────
+-- Pending bank deduction (phantom warning until confirmed)
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, recurring_id, kind, status) VALUES
+  (1, '2026-12-05', 150000, 'Potongan BPJS', 6, 'wallet', 1, NULL, NULL, 5, 'expense', 'pending');
+
+-- Balance adjustment and bank interest
+INSERT INTO movements (user_id, date, amount, description, category_id, src_kind, src_id, dst_kind, dst_id, kind, status) VALUES
+  (1, '2026-12-10', 250000, 'Penyesuaian saldo awal', NULL, NULL, NULL, 'wallet', 2, 'adjustment', 'posted'),
+  (1, '2026-12-20',  70000, 'Bunga bank Desember',   NULL, NULL, NULL, 'wallet', 1, 'interest',   'posted');
+
+-- Opening balance audit history
+INSERT INTO wallet_balance_audit (user_id, wallet_id, old_value, new_value, reason, actor) VALUES
+  (1, 1, 4500000, 5000000, 'Koreksi saldo awal dari mutasi bank', 'web');

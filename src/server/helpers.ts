@@ -1,5 +1,11 @@
 import type { AppContext } from "./types";
-import { classifyMovement, slugifyTag, type MovementKind } from "./formulas";
+import {
+  classifyMovement,
+  slugifyTag,
+  validateKindCategory,
+  MOVEMENT_KINDS,
+  type MovementKind,
+} from "./formulas";
 
 export function notFound(c: AppContext) {
   return c.json({ error: "Data tidak ditemukan.", code: "not_found" }, 404);
@@ -30,6 +36,47 @@ export async function resolveMovementKind(
       ? await getCategoryType(db, uid, categoryId)
       : null;
   return classifyMovement({ src_kind: srcKind, dst_kind: dstKind, category_type: catType });
+}
+
+export type KindError = { error: string; code: string; field: string };
+
+export async function resolveKindForPayload(
+  db: D1Database,
+  uid: number,
+  body: any
+): Promise<{ ok: true; kind: MovementKind } | ({ ok: false } & KindError)> {
+  const srcKind = body?.src_kind ?? null;
+  const dstKind = body?.dst_kind ?? null;
+  const categoryId = body?.category_id ?? null;
+  const requested = body?.kind;
+
+  if (requested !== undefined && requested !== null && requested !== "") {
+    if (
+      typeof requested !== "string" ||
+      !(MOVEMENT_KINDS as readonly string[]).includes(requested)
+    ) {
+      return {
+        ok: false,
+        error: "Jenis gerakan tidak dikenal.",
+        code: "kind_invalid",
+        field: "kind",
+      };
+    }
+    const catType = await getCategoryType(db, uid, categoryId);
+    const check = validateKindCategory({
+      kind: requested,
+      src_kind: srcKind,
+      dst_kind: dstKind,
+      category_id: categoryId,
+      category_type: catType,
+      description: body?.description,
+    });
+    if (!check.ok) return check;
+    return { ok: true, kind: requested as MovementKind };
+  }
+
+  const kind = await resolveMovementKind(db, uid, srcKind, dstKind, categoryId);
+  return { ok: true, kind };
 }
 
 export type TagError = { error: string; code: string; field: string };

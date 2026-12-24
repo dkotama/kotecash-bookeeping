@@ -6,6 +6,7 @@ export type Bindings = {
 
 export type Variables = {
   userId: number;
+  actor?: string;
 };
 
 export type AppContext = Context<
@@ -14,6 +15,10 @@ export type AppContext = Context<
 
 export function userId(c: AppContext): number {
   return c.get("userId");
+}
+
+export function actor(c: AppContext): string {
+  return c.get("actor") || "web";
 }
 
 export function currentMonth(): string {
